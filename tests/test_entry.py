@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import importlib.util
 import signal
 import sys
@@ -8,6 +9,9 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
+
+import websockets
+from streaming import State
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 ENTRY = REPO_ROOT / "wyoming-hid.py"
@@ -166,81 +170,6 @@ class TestTypist(unittest.IsolatedAsyncioTestCase):
             typing(" Старая фраза.")
         self.assertEqual(overlay.calls, [("show", "🎤 ...")])
 
-    async def test_shutdown_types_pending_and_closes_formatter(self):
-        module = load_entry_module()
-        original = signal.getsignal(signal.SIGINT)
-        original_term = signal.getsignal(signal.SIGTERM)
-        events = []
-
-        class FakeStreamingSTT:
-            started = False
-            defer = None
-
-            def __init__(self, ws, wake_phrase, stop_phrase, on_partial, on_final, on_state_change, defer_overlay_hide=False):
-                FakeStreamingSTT.started = True
-                FakeStreamingSTT.defer = defer_overlay_hide
-
-            async def start_session(self):
-                pass
-
-            async def result_reader(self, idle_timeout_chunks=6):
-                await asyncio.sleep(3600)
-
-            async def send_audio(self, data):
-                pass
-
-        class FakeStream:
-            def read(self, n, exception_on_overflow=False):
-                time.sleep(0.005)
-                return b"\x00" * n
-
-            def stop_stream(self):
-                pass
-
-            def close(self):
-                pass
-
-        class FakePyAudio:
-            def open(self, **kwargs):
-                return FakeStream()
-
-            def terminate(self):
-                pass
-
-        class FakeWSContext:
-            async def __aenter__(self):
-                return object()
-
-            async def __aexit__(self, *exc):
-                return False
-
-        class FakeConnect:
-            def __call__(self, url, **kwargs):
-                return FakeWSContext()
-
-        fake_pyaudio = SimpleNamespace(PyAudio=FakePyAudio, paInt16=8)
-        typing = module.Typist("xdotool", None)
-        typing.formatter = FakeFormatter(events)
-        try:
-            with patch.object(module, "StreamingSTT", FakeStreamingSTT), patch.object(module, "pyaudio", fake_pyaudio), patch.object(module.websockets, "connect", FakeConnect()):
-                task = asyncio.ensure_future(module.run_streaming(
-                    "ws://x/stt", "", typing, wake_phrase="w", stop_phrase="s",
-                    idle_timeout=15,
-                ))
-                for _ in range(300):
-                    if FakeStreamingSTT.started:
-                        break
-                    await asyncio.sleep(0.01)
-                self.assertTrue(FakeStreamingSTT.started)
-                self.assertTrue(FakeStreamingSTT.defer)
-                signal.getsignal(signal.SIGINT)(signal.SIGINT, None)
-                await asyncio.wait_for(task, timeout=10)
-        finally:
-            signal.signal(signal.SIGINT, original)
-            signal.signal(signal.SIGTERM, original_term)
-        self.assertEqual(events, [("close",)])
-
-
 class TestTypistGate(unittest.IsolatedAsyncioTestCase):
     def make(self, gate):
         module = load_entry_module()
@@ -292,3 +221,355 @@ class TestTypistGate(unittest.IsolatedAsyncioTestCase):
             typing.on_final("привет")
             typing.open_gate()
         self.assertEqual(len(self.typed(run)), 1)
+
+    async def test_gate_closes_again_on_the_next_hold(self):
+        module, overlay, typing = self.make(True)
+        with patch.object(module.subprocess, "run") as run:
+            typing.on_state_change(module.State.IDLE, module.State.DICTATING)
+            typing.on_final("первая")
+            typing.on_state_change(module.State.DICTATING, module.State.IDLE)
+            self.assertEqual(len(self.typed(run)), 1)
+            typing.on_state_change(module.State.IDLE, module.State.DICTATING)
+            typing.on_final("вторая")
+            self.assertEqual(len(self.typed(run)), 1)
+            typing.on_state_change(module.State.DICTATING, module.State.IDLE)
+        self.assertEqual(len(self.typed(run)), 2)
+
+
+class TestKeyDispatcher(unittest.IsolatedAsyncioTestCase):
+    async def wait_until(self, condition):
+        for _ in range(300):
+            if condition():
+                return
+            await asyncio.sleep(0.01)
+
+    async def test_key_events_reach_the_session_in_order(self):
+        module = load_entry_module()
+        calls = []
+
+        class FakeSession:
+            async def press(self):
+                calls.append("press")
+
+            async def release(self):
+                calls.append("release")
+
+        dispatcher = module.KeyDispatcher()
+        dispatcher.loop = asyncio.get_running_loop()
+        dispatcher.stt = FakeSession()
+        dispatcher.on_change(True)
+        dispatcher.on_change(False)
+        await self.wait_until(lambda: len(calls) == 2)
+        self.assertEqual(calls, ["press", "release"])
+
+    async def test_release_waits_for_the_in_flight_press(self):
+        module = load_entry_module()
+        calls = []
+        release_gate = threading.Event()
+
+        class SlowPressSession:
+            async def press(self):
+                calls.append("press-start")
+                await asyncio.to_thread(release_gate.wait, 2)
+                calls.append("press-end")
+
+            async def release(self):
+                calls.append("release")
+
+        dispatcher = module.KeyDispatcher()
+        dispatcher.loop = asyncio.get_running_loop()
+        dispatcher.stt = SlowPressSession()
+        dispatcher.on_change(True)
+        dispatcher.on_change(False)
+        await asyncio.sleep(0.05)
+        self.assertEqual(calls, ["press-start"])
+        release_gate.set()
+        for _ in range(300):
+            if calls == ["press-start", "press-end", "release"]:
+                break
+            await asyncio.sleep(0.01)
+        self.assertEqual(calls, ["press-start", "press-end", "release"])
+
+    async def test_key_event_without_a_session_is_ignored(self):
+        module = load_entry_module()
+        dispatcher = module.KeyDispatcher()
+        dispatcher.loop = asyncio.get_running_loop()
+        dispatcher.on_change(True)
+        await asyncio.sleep(0.02)
+
+    async def test_key_event_before_the_loop_runs_is_ignored(self):
+        module = load_entry_module()
+        dispatcher = module.KeyDispatcher()
+        dispatcher.on_change(True)
+
+    async def test_failing_key_task_is_logged(self):
+        module = load_entry_module()
+
+        class FailingSession:
+            async def press(self):
+                raise ConnectionError("closed")
+
+        with self.assertLogs("wyoming-hid", level="ERROR") as logs:
+            dispatcher = module.KeyDispatcher()
+            dispatcher.loop = asyncio.get_running_loop()
+            dispatcher.stt = FailingSession()
+            dispatcher.on_change(True)
+            await self.wait_until(lambda: logs.output)
+        self.assertIn("closed", logs.output[0])
+
+
+class FakeStream:
+    def read(self, n, exception_on_overflow=False):
+        time.sleep(0.005)
+        return b"\x00" * n
+
+    def stop_stream(self):
+        pass
+
+    def close(self):
+        pass
+
+
+class FakePyAudio:
+    def open(self, **kwargs):
+        return FakeStream()
+
+    def terminate(self):
+        pass
+
+
+class FakeWSContext:
+    async def __aenter__(self):
+        return object()
+
+    async def __aexit__(self, *exc):
+        return False
+
+
+class FakeConnect:
+    def __call__(self, url, **kwargs):
+        return FakeWSContext()
+
+
+class FakeStreamingSTT:
+    instances = []
+    default_accepts = True
+
+    def __init__(
+        self, ws, wake_phrase, stop_phrase, on_partial, on_final, on_state_change,
+        defer_overlay_hide=False, activation="voice",
+    ):
+        self.activation = activation
+        self.wake_phrase = wake_phrase
+        self.stop_phrase = stop_phrase
+        self.defer = defer_overlay_hide
+        self.accepts_audio = FakeStreamingSTT.default_accepts
+        self.starts = 0
+        self.presses = 0
+        self.aborts = 0
+        self.sent = []
+        self.on_final = on_final
+        self.on_state_change = on_state_change
+        self.fail_next_send = False
+        self.open = False
+        FakeStreamingSTT.instances.append(self)
+
+    async def start_session(self):
+        self.starts += 1
+
+    async def press(self):
+        self.presses += 1
+        self.open = True
+        self.on_state_change(State.IDLE, State.DICTATING)
+
+    async def abort(self):
+        self.aborts += 1
+        if self.open:
+            self.open = False
+            self.on_state_change(State.DICTATING, State.IDLE)
+
+    async def result_reader(self, idle_timeout_chunks=6):
+        await asyncio.sleep(3600)
+
+    async def send_audio(self, data):
+        if self.fail_next_send:
+            self.fail_next_send = False
+            raise websockets.ConnectionClosed(None, None)
+        self.sent.append(data)
+
+
+@contextlib.contextmanager
+def fake_entry_io(module):
+    fake_pyaudio = SimpleNamespace(PyAudio=FakePyAudio, paInt16=8)
+    with patch.object(module, "StreamingSTT", FakeStreamingSTT), patch.object(
+        module, "pyaudio", fake_pyaudio
+    ), patch.object(module.websockets, "connect", FakeConnect()):
+        yield
+
+
+@contextlib.contextmanager
+def restored_signals():
+    original = signal.getsignal(signal.SIGINT)
+    original_term = signal.getsignal(signal.SIGTERM)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGINT, original)
+        signal.signal(signal.SIGTERM, original_term)
+
+
+class TestRunStreaming(unittest.IsolatedAsyncioTestCase):
+    async def start(self, module, typing=None, **kwargs):
+        FakeStreamingSTT.instances = []
+        if typing is None:
+            typing = module.Typist("xdotool", None)
+        task = asyncio.ensure_future(module.run_streaming(
+            "ws://x/stt", "", typing, wake_phrase="w", stop_phrase="s",
+            idle_timeout=15, **kwargs,
+        ))
+        for _ in range(300):
+            if FakeStreamingSTT.instances:
+                break
+            await asyncio.sleep(0.01)
+        self.assertTrue(FakeStreamingSTT.instances)
+        return task, FakeStreamingSTT.instances[0]
+
+    async def stop(self, task):
+        signal.getsignal(signal.SIGINT)(signal.SIGINT, None)
+        await asyncio.wait_for(task, timeout=10)
+
+    async def test_shutdown_types_pending_and_closes_formatter(self):
+        module = load_entry_module()
+        events = []
+        typing = module.Typist("xdotool", None)
+        typing.formatter = FakeFormatter(events)
+        with restored_signals(), fake_entry_io(module):
+            task, stt = await self.start(module, typing=typing)
+            try:
+                self.assertTrue(stt.defer)
+                self.assertEqual(stt.starts, 1)
+                self.assertEqual(stt.aborts, 0)
+            finally:
+                await self.stop(task)
+        self.assertEqual(events, [("close",)])
+
+    async def test_audio_is_sent_only_while_accepted(self):
+        module = load_entry_module()
+        self.addCleanup(setattr, FakeStreamingSTT, "default_accepts", True)
+        FakeStreamingSTT.default_accepts = False
+        with restored_signals(), fake_entry_io(module):
+            task, stt = await self.start(module)
+            try:
+                await asyncio.sleep(0.1)
+                self.assertEqual(stt.sent, [])
+                stt.accepts_audio = True
+                for _ in range(300):
+                    if len(stt.sent) >= 3:
+                        break
+                    await asyncio.sleep(0.01)
+                self.assertGreaterEqual(len(stt.sent), 3)
+                stt.accepts_audio = False
+                count = len(stt.sent)
+                await asyncio.sleep(0.1)
+                self.assertEqual(len(stt.sent), count)
+            finally:
+                await self.stop(task)
+        self.assertEqual({len(data) for data in stt.sent}, {3200})
+
+    async def test_held_key_after_connect_starts_a_session(self):
+        module = load_entry_module()
+        monitor = SimpleNamespace(pressed=True)
+        dispatcher = module.KeyDispatcher()
+        with restored_signals(), fake_entry_io(module):
+            task, stt = await self.start(
+                module, activation="ptt", key_monitor=monitor, key_dispatcher=dispatcher
+            )
+            try:
+                self.assertEqual(stt.presses, 1)
+                self.assertEqual(stt.starts, 0)
+                self.assertIs(dispatcher.stt, stt)
+            finally:
+                await self.stop(task)
+        self.assertEqual(stt.aborts, 1)
+        self.assertIsNone(dispatcher.stt)
+        self.assertIsNone(dispatcher.loop)
+
+    async def test_released_key_after_connect_waits_for_a_press(self):
+        module = load_entry_module()
+        monitor = SimpleNamespace(pressed=False)
+        dispatcher = module.KeyDispatcher()
+        with restored_signals(), fake_entry_io(module):
+            task, stt = await self.start(
+                module, activation="ptt", key_monitor=monitor, key_dispatcher=dispatcher
+            )
+            try:
+                self.assertEqual(stt.presses, 0)
+                self.assertEqual(stt.starts, 0)
+            finally:
+                await self.stop(task)
+
+    async def test_connection_loss_while_held_types_the_deferred_text(self):
+        module = load_entry_module()
+        typing = module.Typist("xdotool", None, gate_while_listening=True)
+        with restored_signals(), fake_entry_io(module):
+            task, stt = await self.start(
+                module,
+                typing=typing,
+                activation="ptt",
+                key_monitor=SimpleNamespace(pressed=True),
+                key_dispatcher=module.KeyDispatcher(),
+            )
+            try:
+                for _ in range(300):
+                    if stt.presses == 1:
+                        break
+                    await asyncio.sleep(0.01)
+                self.assertEqual(stt.presses, 1)
+                with patch.object(module.subprocess, "run") as run:
+                    stt.on_final("привет")
+                    await asyncio.sleep(0.05)
+                    self.assertEqual(run.call_args_list, [])
+                    stt.fail_next_send = True
+                    for _ in range(300):
+                        if len(run.call_args_list) == 1:
+                            break
+                        await asyncio.sleep(0.01)
+                    self.assertEqual(len(run.call_args_list), 1)
+                    self.assertIn("привет", run.call_args_list[0].args[0])
+            finally:
+                await self.stop(task)
+        self.assertEqual(stt.aborts, 1)
+
+    async def test_shutdown_while_held_opens_the_gate(self):
+        module = load_entry_module()
+        events = []
+        typing = module.Typist("xdotool", None, gate_while_listening=True)
+        typing.formatter = FakeFormatter(events)
+        worker = threading.Thread(target=lambda: typing("Застрявший текст"))
+        with restored_signals(), fake_entry_io(module):
+            task, stt = await self.start(
+                module,
+                typing=typing,
+                activation="ptt",
+                key_monitor=SimpleNamespace(pressed=True),
+                key_dispatcher=module.KeyDispatcher(),
+            )
+            try:
+                for _ in range(300):
+                    if stt.presses == 1:
+                        break
+                    await asyncio.sleep(0.01)
+                self.assertEqual(stt.presses, 1)
+                with patch.object(module.subprocess, "run") as run:
+                    worker.start()
+                    await asyncio.sleep(0.05)
+                    self.assertEqual(run.call_args_list, [])
+                    await self.stop(task)
+                    worker.join(2)
+                self.assertFalse(worker.is_alive())
+                self.assertEqual([call.args[0][-1] for call in run.call_args_list], ["Застрявший текст"])
+            finally:
+                typing.open_gate()
+                worker.join(2)
+        self.assertEqual(events, [("reset",), ("close",)])
+        self.assertEqual(stt.aborts, 1)

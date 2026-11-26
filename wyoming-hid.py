@@ -22,7 +22,7 @@ import websockets
 import yaml
 
 from overlay import GTKOverlay
-from streaming import State, StreamingSTT
+from streaming import State, StreamingSTT, log_task_exception
 from llm_formatter import build_formatter
 
 try:
@@ -158,9 +158,46 @@ class Typist:
             self.overlay.hide()
 
     def __call__(self, text: str):
+        if not self._gate.is_set():
+            log.debug("Typing waits for the session to end: %r", text)
         self._gate.wait()
         type_text(text, self.method)
         self.hide_if_idle()
+
+
+class KeyDispatcher:
+    def __init__(self):
+        self.loop = None
+        self.stt = None
+        self._key_task = None
+
+    def on_change(self, pressed: bool):
+        if self.loop is None:
+            return
+        self.loop.call_soon_threadsafe(self._dispatch, pressed)
+
+    def _dispatch(self, pressed: bool):
+        if self.stt is None:
+            return
+        previous = self._key_task
+        task = asyncio.create_task(self._run_key_event(previous, pressed))
+        self._key_task = task
+        task.add_done_callback(log_task_exception)
+
+    async def _run_key_event(self, previous, pressed):
+        if previous is not None:
+            try:
+                await previous
+            except asyncio.CancelledError:
+                pass
+            except Exception:
+                pass
+        if self.stt is None:
+            return
+        if pressed:
+            await self.stt.press()
+        else:
+            await self.stt.release()
 
 
 async def run_streaming(
@@ -170,6 +207,9 @@ async def run_streaming(
     wake_phrase: str,
     stop_phrase: str,
     idle_timeout: float,
+    activation: str = "voice",
+    key_monitor=None,
+    key_dispatcher=None,
 ):
     extra_headers = {"Proxy-Authorization": auth_header} if auth_header else {}
 
@@ -185,6 +225,10 @@ async def run_streaming(
     import signal
     signal.signal(signal.SIGINT, _signal_handler)
     signal.signal(signal.SIGTERM, _signal_handler)
+
+    loop = asyncio.get_running_loop()
+    if key_dispatcher is not None:
+        key_dispatcher.loop = loop
 
     try:
         while not shutting_down:
@@ -223,11 +267,17 @@ async def run_streaming(
                         on_final=typing.on_final,
                         on_state_change=typing.on_state_change,
                         defer_overlay_hide=typing.formatter is not None,
+                        activation=activation,
                     )
+                    if key_dispatcher is not None:
+                        key_dispatcher.stt = stt
 
-                    await stt.start_session()
+                    if activation == "ptt":
+                        if key_monitor.pressed:
+                            await stt.press()
+                    else:
+                        await stt.start_session()
 
-                    loop = asyncio.get_event_loop()
                     audio_queue: asyncio.Queue[bytes] = asyncio.Queue(maxsize=120)
                     mic_stop = threading.Event()
 
@@ -263,6 +313,9 @@ async def run_streaming(
                                 chunk = await asyncio.wait_for(audio_queue.get(), timeout=1.0)
                             except asyncio.TimeoutError:
                                 continue
+                            if not stt.accepts_audio:
+                                audio_buffer.clear()
+                                continue
                             audio_buffer.extend(chunk)
                             while len(audio_buffer) >= SEND_BYTES:
                                 send_data = bytes(audio_buffer[:SEND_BYTES])
@@ -278,6 +331,9 @@ async def run_streaming(
                             await result_task
                         except asyncio.CancelledError:
                             pass
+                        if key_dispatcher is not None:
+                            key_dispatcher.stt = None
+                            await stt.abort()
                         stream.stop_stream()
                         stream.close()
                         mic_stop.set()
@@ -296,7 +352,10 @@ async def run_streaming(
             except KeyboardInterrupt:
                 shutting_down = True
     finally:
+        if key_dispatcher is not None:
+            key_dispatcher.loop = None
         if typing.formatter:
+            typing.open_gate()
             await typing.formatter.close()
 
 
