@@ -36,6 +36,7 @@ class StreamingSTT:
         self._on_state_change = on_state_change
         self._defer_overlay_hide = defer_overlay_hide
         self._idle_counter = 0
+        self.recv_timeout = 1.5
         self._has_typed = False
         self._running = True
         self._recent_partials = []
@@ -72,7 +73,7 @@ class StreamingSTT:
         try:
             while self._running:
                 try:
-                    raw = await asyncio.wait_for(self.ws.recv(), timeout=1.5)
+                    raw = await asyncio.wait_for(self.ws.recv(), timeout=self.recv_timeout)
                 except asyncio.TimeoutError:
                     if self.state == State.DICTATING:
                         self._idle_counter += 1
@@ -228,6 +229,8 @@ class StreamingSTT:
             if self._on_final:
                 self._on_final(typed_text)
             self._has_typed = True
+            self._last_partial_text = ""
+            self._last_partial_norm = ""
 
             if self._on_partial and not self._defer_overlay_hide:
                 self._on_partial("")
