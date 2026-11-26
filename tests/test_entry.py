@@ -3,12 +3,15 @@ import contextlib
 import importlib.util
 import signal
 import sys
+import tempfile
 import threading
 import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
+
+import hotkey
 
 import websockets
 from streaming import State
@@ -573,3 +576,87 @@ class TestRunStreaming(unittest.IsolatedAsyncioTestCase):
                 worker.join(2)
         self.assertEqual(events, [("reset",), ("close",)])
         self.assertEqual(stt.aborts, 1)
+
+
+class TestMain(unittest.TestCase):
+    def run_main(self, text, extra_patches=(), expect_exit=False):
+        module = load_entry_module()
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        config = Path(tmp.name) / "config.yaml"
+        config.write_text(text)
+        seen = {}
+
+        async def fake_run_streaming(*args, **kwargs):
+            seen["args"] = args
+            seen.update(kwargs)
+
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(patch.object(sys, "argv", ["wyoming-hid.py", "-c", str(config)]))
+            stack.enter_context(patch.object(module, "run_streaming", fake_run_streaming))
+            for patcher in extra_patches:
+                stack.enter_context(patcher)
+            logs = stack.enter_context(self.assertLogs("wyoming-hid", level="INFO"))
+            if expect_exit:
+                with self.assertRaises(SystemExit) as ctx:
+                    module.main()
+                seen["exit_code"] = ctx.exception.code
+            else:
+                module.main()
+        return module, seen, logs
+
+    def test_voice_mode_keeps_the_voice_settings(self):
+        module, seen, logs = self.run_main("url: ws://x/stt\noverlay: false\nwake_phrase: w\n")
+        self.assertEqual(seen["activation"], "voice")
+        self.assertEqual(seen["wake_phrase"], "w")
+        self.assertEqual(seen["stop_phrase"], "стоп ввод")
+        self.assertIsNone(seen["key_monitor"])
+        self.assertIsNone(seen["key_dispatcher"])
+        self.assertFalse(seen["args"][2].gate_while_listening)
+        self.assertIn("Activation: voice", logs.output[0])
+
+    def test_ptt_mode_passes_the_key_monitor(self):
+        created = []
+        started = []
+        stopped = []
+        monitor = SimpleNamespace(pressed=False, start=started.append, stop=lambda: stopped.append(True))
+
+        def fake_key_monitor(keysym):
+            created.append(keysym)
+            return monitor
+
+        module, seen, logs = self.run_main(
+            "url: ws://x/stt\noverlay: false\nactivation: ptt\nptt_key: Super_R\n",
+            [patch.object(hotkey, "KeyMonitor", fake_key_monitor)],
+        )
+        self.assertEqual(created, ["Super_R"])
+        self.assertEqual(len(started), 1)
+        self.assertEqual(stopped, [True])
+        self.assertEqual(seen["activation"], "ptt")
+        self.assertEqual(seen["wake_phrase"], "")
+        self.assertEqual(seen["stop_phrase"], "")
+        self.assertIs(seen["key_monitor"], monitor)
+        self.assertIsInstance(seen["key_dispatcher"], module.KeyDispatcher)
+        self.assertTrue(seen["args"][2].gate_while_listening)
+        self.assertIn("Activation: ptt", logs.output[0])
+
+    def test_ptt_without_x_exits_with_an_error(self):
+        module, seen, logs = self.run_main(
+            "url: ws://x/stt\noverlay: false\nactivation: ptt\n",
+            [patch.object(
+                hotkey.KeyMonitor, "start",
+                side_effect=hotkey.KeyMonitorError("python-xlib is not installed"),
+            )],
+            expect_exit=True,
+        )
+        self.assertEqual(seen["exit_code"], 1)
+        self.assertNotIn("activation", seen)
+        self.assertIn("python-xlib is not installed", logs.output[0])
+
+    def test_unknown_activation_exits_with_an_error(self):
+        module, seen, logs = self.run_main(
+            "url: ws://x/stt\noverlay: false\nactivation: speech\n", expect_exit=True
+        )
+        self.assertEqual(seen["exit_code"], 1)
+        self.assertNotIn("activation", seen)
+        self.assertIn("Invalid activation", logs.output[0])

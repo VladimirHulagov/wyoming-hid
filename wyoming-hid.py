@@ -57,6 +57,8 @@ SEND_CHUNK_MS = 100
 SEND_SAMPLES = TARGET_RATE * SEND_CHUNK_MS // 1000
 SEND_BYTES = SEND_SAMPLES * SAMPLE_WIDTH
 
+ACTIVATIONS = ("ptt", "voice")
+
 
 def load_config(config_path: Path) -> dict:
     if config_path.exists():
@@ -375,12 +377,18 @@ def main():
 
     cfg = load_config(Path(args.config))
 
+    activation = str(cfg.get("activation", "voice")).lower()
+    if activation not in ACTIVATIONS:
+        log.error("Invalid activation %r: expected 'ptt' or 'voice'", cfg.get("activation"))
+        sys.exit(1)
+    ptt = activation == "ptt"
+
     ws_url = args.url or cfg.get("url", "ws://localhost:8080/stt")
     user = args.user or cfg.get("user", "")
     password = args.password or cfg.get("password", "")
     typing_method = args.method or cfg.get("method", "xdotool")
-    wake_phrase = cfg.get("wake_phrase", "голосовой ввод")
-    stop_phrase = cfg.get("stop_phrase", "стоп ввод")
+    wake_phrase = "" if ptt else cfg.get("wake_phrase", "голосовой ввод")
+    stop_phrase = "" if ptt else cfg.get("stop_phrase", "стоп ввод")
     idle_timeout = float(cfg.get("idle_timeout", 15))
     use_overlay = not args.no_overlay and cfg.get("overlay", True)
     overlay_opacity = float(cfg.get("overlay_opacity", 0.85))
@@ -390,6 +398,19 @@ def main():
         auth = f"Basic {base64.b64encode(f'{user}:{password}'.encode()).decode()}"
     else:
         auth = ""
+
+    key_monitor = None
+    key_dispatcher = None
+    if ptt:
+        from hotkey import KeyMonitor, KeyMonitorError
+
+        key_dispatcher = KeyDispatcher()
+        key_monitor = KeyMonitor(str(cfg.get("ptt_key", "Alt_R")))
+        try:
+            key_monitor.start(key_dispatcher.on_change)
+        except KeyMonitorError as e:
+            log.error("Push-to-talk is unavailable: %s", e)
+            sys.exit(1)
 
     overlay = None
     if use_overlay:
@@ -401,7 +422,7 @@ def main():
             log.warning("Overlay failed, falling back to console: %s", e)
             overlay = None
 
-    typing = Typist(typing_method, overlay)
+    typing = Typist(typing_method, overlay, gate_while_listening=ptt)
     formatter = None
     try:
         formatter = build_formatter(cfg.get("llm"), typing)
@@ -410,8 +431,8 @@ def main():
     typing.formatter = formatter
 
     log.info(
-        "URL: %s | Method: %s | Overlay: %s | LLM: %s",
-        ws_url, typing_method, use_overlay, "on" if formatter else "off",
+        "URL: %s | Method: %s | Overlay: %s | LLM: %s | Activation: %s",
+        ws_url, typing_method, use_overlay, "on" if formatter else "off", activation,
     )
 
     try:
@@ -420,9 +441,15 @@ def main():
             wake_phrase=wake_phrase,
             stop_phrase=stop_phrase,
             idle_timeout=idle_timeout,
+            activation=activation,
+            key_monitor=key_monitor,
+            key_dispatcher=key_dispatcher,
         ))
     except KeyboardInterrupt:
         pass
+    finally:
+        if key_monitor is not None:
+            key_monitor.stop()
 
 
 if __name__ == "__main__":
