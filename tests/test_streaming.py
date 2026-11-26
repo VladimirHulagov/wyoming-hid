@@ -386,6 +386,27 @@ class TestPushToTalk(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(stt.state, State.IDLE)
         self.assertFalse(stt.accepts_audio)
 
+    async def test_second_release_replaces_the_pending_drain(self):
+        finals = []
+        states = []
+        stt = make_stt(finals=finals, states=states, activation="ptt")
+        await stt.press()
+        await stt._handle_partial("первая")
+        await stt.release(drain=0.2)
+        await stt.release(drain=0.5)
+        await stt.press()
+        self.assertEqual(finals, ["первая"])
+        self.assertEqual(stt.state, State.DICTATING)
+        await stt._handle_partial("вторая")
+        await asyncio.sleep(0.3)
+        self.assertEqual(stt.state, State.DICTATING)
+        self.assertEqual(finals, ["первая"])
+        self.assertTrue(stt.accepts_audio)
+        await stt.release(drain=0.01)
+        await self.wait_for_idle(stt)
+        self.assertEqual(finals, ["первая", "вторая"])
+        self.assertEqual(states, [State.DICTATING, State.IDLE, State.DICTATING, State.IDLE])
+
 
 if __name__ == "__main__":
     unittest.main()

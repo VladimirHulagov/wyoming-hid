@@ -24,7 +24,7 @@ def log_task_exception(task) -> None:
     except asyncio.CancelledError:
         pass
     except Exception as e:
-        log.error("Task failed: %s", e)
+        log.error("Task failed: %s", e, exc_info=True)
 
 
 class StreamingSTT:
@@ -96,6 +96,7 @@ class StreamingSTT:
         self._begin_session()
 
     async def release(self, drain: float = RELEASE_DRAIN_S):
+        self._cancel_release()
         if self.state != State.DICTATING:
             return
         self._held = False
