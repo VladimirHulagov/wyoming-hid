@@ -773,8 +773,89 @@ class TestPushToTalk(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(stt.accepts_audio)
 ```
 
+Also carry over three review-driven additions to the existing voice-mode tests (they were
+verified against both the pre-rewrite and the rewritten `streaming.py`):
+
+1. In `TestVoiceMode`, replace `test_stop_phrase_types_the_phrase_and_returns_to_idle` with:
+```python
+    async def test_stop_phrase_types_the_phrase_and_returns_to_idle(self):
+        partials = []
+        finals = []
+        states = []
+        stt = make_stt(partials, finals=finals, states=states)
+        await stt._handle_partial("голосовой ввод")
+        stt._wake_time -= 10
+        await stt._handle_partial("привет")
+        await stt._handle_partial("стоп ввод")
+        self.assertEqual(states, [State.DICTATING, State.IDLE])
+        self.assertEqual(partials, ["🎤 ...", "привет", ""])
+        self.assertEqual(finals, ["привет"])
+```
+
+2. Append to `TestVoiceMode`:
+```python
+    async def test_result_reader_dispatches_partial_and_final(self):
+        partials = []
+        finals = []
+        stt = make_stt(partials=partials, finals=finals)
+        stt.recv_timeout = 0.05
+        stt.state = State.DICTATING
+        messages = [
+            '{"not json at all',
+            '{"type": "partial"}',
+            '{"type": "partial", "text": "при"}',
+            '{"type": "transcript", "text": "при"}',
+            '{"type": "transcript", "text": "привет", "is_final": false}',
+            '{"type": "transcript", "text": "привет"}',
+            '{"type": "transcript", "text": "привет", "is_final": true}',
+        ]
+
+        class ScriptedWS:
+            def __init__(self):
+                self.sent = []
+                self.index = 0
+
+            async def send(self, data):
+                self.sent.append(data)
+
+            async def recv(self):
+                if self.index < len(messages):
+                    message = messages[self.index]
+                    self.index += 1
+                    return message
+                await asyncio.sleep(3600)
+
+        stt.ws = ScriptedWS()
+        task = asyncio.create_task(stt.result_reader())
+        await asyncio.sleep(0.2)
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        self.assertEqual(partials, ["при", "", "привет", ""])
+        self.assertEqual(finals, ["при", " привет"])
+        self.assertEqual(stt.ws.sent, ['{"type": "start"}', '{"type": "start"}'])
+```
+
+3. Append to `TestVoiceMode`. This pins the deliberate behavior chosen in the Task 2 review:
+a server final shorter than the pending partial types the final and drops the remainder
+instead of re-typing the stale partial.
+```python
+    async def test_shorter_server_final_drops_the_pending_remainder(self):
+        finals = []
+        stt = make_stt(finals=finals)
+        stt.state = State.DICTATING
+        await stt._handle_partial("привет мир как")
+        await stt._handle_final("привет")
+        self.assertEqual(finals, ["привет"])
+        await run_idle_ticks(stt)
+        self.assertEqual(finals, ["привет"])
+        self.assertEqual(stt.state, State.IDLE)
+```
+
 Run: `python3 -m pytest tests/test_streaming.py -q -k TestPushToTalk`
-Expected: `12 failed, 15 deselected`, the errors mention `unexpected keyword argument 'activation'`
+Expected: `12 failed, 5 deselected`, the errors mention `unexpected keyword argument 'activation'`
 
 - [ ] **Step 2: Implement the ptt mode**
 
@@ -1101,12 +1182,12 @@ class StreamingSTT:
 ```
 
 Run: `python3 -m pytest tests/test_streaming.py -q`
-Expected: `27 passed`
+Expected: `29 passed`
 
 - [ ] **Step 3: Run everything**
 
 Run: `python3 -m pytest tests -q`
-Expected: `129 passed, 1 warning, 16 subtests passed`
+Expected: `131 passed, 1 warning, 16 subtests passed`
 
 - [ ] **Step 4: Commit**
 
@@ -1272,7 +1353,7 @@ class Typist:
 - [ ] **Step 3: Run everything**
 
 Run: `python3 -m pytest tests -q`
-Expected: `133 passed, 1 warning, 16 subtests passed`
+Expected: `135 passed, 1 warning, 16 subtests passed`
 
 - [ ] **Step 4: Commit**
 
@@ -1737,7 +1818,7 @@ What changed: `activation`, `key_monitor` and `key_dispatcher` parameters; the d
 - [ ] **Step 4: Run everything**
 
 Run: `python3 -m pytest tests -q`
-Expected: `140 passed, 1 warning, 16 subtests passed`
+Expected: `142 passed, 1 warning, 16 subtests passed`
 
 - [ ] **Step 5: Commit**
 
@@ -1966,7 +2047,7 @@ def main():
 - [ ] **Step 3: Run everything**
 
 Run: `python3 -m pytest tests -q`
-Expected: `144 passed, 1 warning, 16 subtests passed`
+Expected: `146 passed, 1 warning, 16 subtests passed`
 
 Run: `python3 -m py_compile wyoming-hid.py streaming.py hotkey.py && python3 wyoming-hid.py --help`
 Expected: the usage text of `wyoming-hid.py` (one `DeprecationWarning` about `audioop` is known).
@@ -2120,7 +2201,7 @@ Requirements and limitations:
 ````
 
 Run: `python3 -m pytest tests -q`
-Expected: `144 passed, 1 warning, 16 subtests passed`
+Expected: `146 passed, 1 warning, 16 subtests passed`
 
 - [ ] **Step 4: Commit**
 
