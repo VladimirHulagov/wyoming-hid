@@ -1196,6 +1196,13 @@ git add streaming.py tests/test_streaming.py
 git commit -m "feat: open and close dictation sessions from a held key"
 ```
 
+Added during execution: the code quality review approved the task and asked for two follow-ups,
+committed as `7fda3ba fix: cancel a superseded release drain, log task tracebacks`:
+`release()` now cancels a superseded drain first (pinned by
+`test_second_release_replaces_the_pending_drain`) and `log_task_exception` logs with
+`exc_info=True`. The review also found a release-during-press race; its fix (serializing key
+tasks) is part of Task 5 below. Full-suite counts below include both follow-ups.
+
 ---
 
 ### Task 4: Typist holds text back while a session is open
@@ -1353,7 +1360,7 @@ class Typist:
 - [ ] **Step 3: Run everything**
 
 Run: `python3 -m pytest tests -q`
-Expected: `135 passed, 1 warning, 16 subtests passed`
+Expected: `136 passed, 1 warning, 16 subtests passed`
 
 - [ ] **Step 4: Commit**
 
@@ -1410,6 +1417,34 @@ class TestKeyDispatcher(unittest.IsolatedAsyncioTestCase):
         dispatcher.on_change(False)
         await self.wait_until(lambda: len(calls) == 2)
         self.assertEqual(calls, ["press", "release"])
+
+    async def test_release_waits_for_the_in_flight_press(self):
+        module = load_entry_module()
+        calls = []
+        release_gate = threading.Event()
+
+        class SlowPressSession:
+            async def press(self):
+                calls.append("press-start")
+                await asyncio.to_thread(release_gate.wait, 2)
+                calls.append("press-end")
+
+            async def release(self):
+                calls.append("release")
+
+        dispatcher = module.KeyDispatcher()
+        dispatcher.loop = asyncio.get_running_loop()
+        dispatcher.stt = SlowPressSession()
+        dispatcher.on_change(True)
+        dispatcher.on_change(False)
+        await asyncio.sleep(0.05)
+        self.assertEqual(calls, ["press-start"])
+        release_gate.set()
+        for _ in range(300):
+            if calls == ["press-start", "press-end", "release"]:
+                break
+            await asyncio.sleep(0.01)
+        self.assertEqual(calls, ["press-start", "press-end", "release"])
 
     async def test_key_event_without_a_session_is_ignored(self):
         module = load_entry_module()
@@ -1619,7 +1654,7 @@ class TestRunStreaming(unittest.IsolatedAsyncioTestCase):
 ```
 
 Run: `python3 -m pytest tests/test_entry.py -q`
-Expected: `7 failed, 14 passed`. The four `TestKeyDispatcher` tests and three `TestRunStreaming` tests fail; `test_shutdown_types_pending_and_closes_formatter` passes.
+Expected: `8 failed, 14 passed`. The five `TestKeyDispatcher` tests and three `TestRunStreaming` tests fail; `test_shutdown_types_pending_and_closes_formatter` passes.
 
 - [ ] **Step 2: Dispatch key events**
 
@@ -1634,6 +1669,7 @@ class KeyDispatcher:
     def __init__(self):
         self.loop = None
         self.stt = None
+        self._key_task = None
 
     def on_change(self, pressed: bool):
         if self.loop is None:
@@ -1643,12 +1679,32 @@ class KeyDispatcher:
     def _dispatch(self, pressed: bool):
         if self.stt is None:
             return
-        if pressed:
-            task = asyncio.create_task(self.stt.press())
-        else:
-            task = asyncio.create_task(self.stt.release())
+        previous = self._key_task
+        task = asyncio.create_task(self._run_key_event(previous, pressed))
+        self._key_task = task
         task.add_done_callback(log_task_exception)
+
+    async def _run_key_event(self, previous, pressed):
+        if previous is not None:
+            try:
+                await previous
+            except asyncio.CancelledError:
+                pass
+            except Exception:
+                pass
+        if self.stt is None:
+            return
+        if pressed:
+            await self.stt.press()
+        else:
+            await self.stt.release()
 ```
+
+The tasks are serialized on purpose: `press()` has one suspension point in `ws.send`, and a
+release event dispatched while a press is still suspended in that send would find the state
+still IDLE and be dropped silently, leaving an open session with the key up (found in the
+Task 3 review). Each key task awaits the previous one, so a release always observes the
+completed press.
 
 - [ ] **Step 3: Gate the audio, end the session on cleanup**
 
@@ -1818,7 +1874,7 @@ What changed: `activation`, `key_monitor` and `key_dispatcher` parameters; the d
 - [ ] **Step 4: Run everything**
 
 Run: `python3 -m pytest tests -q`
-Expected: `142 passed, 1 warning, 16 subtests passed`
+Expected: `144 passed, 1 warning, 16 subtests passed`
 
 - [ ] **Step 5: Commit**
 
@@ -1940,7 +1996,7 @@ class TestMain(unittest.TestCase):
 ```
 
 Run: `python3 -m pytest tests/test_entry.py -q`
-Expected: `4 failed, 21 passed`
+Expected: `4 failed, 22 passed`
 
 - [ ] **Step 2: Implement the startup**
 
@@ -2047,7 +2103,7 @@ def main():
 - [ ] **Step 3: Run everything**
 
 Run: `python3 -m pytest tests -q`
-Expected: `146 passed, 1 warning, 16 subtests passed`
+Expected: `148 passed, 1 warning, 16 subtests passed`
 
 Run: `python3 -m py_compile wyoming-hid.py streaming.py hotkey.py && python3 wyoming-hid.py --help`
 Expected: the usage text of `wyoming-hid.py` (one `DeprecationWarning` about `audioop` is known).
@@ -2201,7 +2257,7 @@ Requirements and limitations:
 ````
 
 Run: `python3 -m pytest tests -q`
-Expected: `146 passed, 1 warning, 16 subtests passed`
+Expected: `148 passed, 1 warning, 16 subtests passed`
 
 - [ ] **Step 4: Commit**
 
