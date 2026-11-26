@@ -296,7 +296,30 @@ class TestPushToTalk(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(partials, ["голосовой", "голосовой ввод", "стоп ввод"])
         await stt.release(drain=0.01)
         await self.wait_for_idle(stt)
-        self.assertEqual(finals, ["стоп ввод"])
+        self.assertEqual(finals, ["голосовой ввод стоп ввод"])
+
+    async def test_word_chunk_partials_are_accumulated(self):
+        finals = []
+        stt = make_stt(finals=finals, activation="ptt")
+        await stt.press()
+        await stt._handle_partial("что")
+        await stt._handle_partial("можно")
+        await stt._handle_partial("сделать с")
+        await stt._handle_partial("улучшением")
+        await stt.release(drain=0.01)
+        await self.wait_for_idle(stt)
+        self.assertEqual(finals, ["что можно сделать с улучшением"])
+
+    async def test_extended_partial_replaces_the_accumulated_tail(self):
+        finals = []
+        stt = make_stt(finals=finals, activation="ptt")
+        await stt.press()
+        await stt._handle_partial("привет")
+        await stt._handle_partial("привет как")
+        await stt._handle_partial("дела")
+        await stt.release(drain=0.01)
+        await self.wait_for_idle(stt)
+        self.assertEqual(finals, ["привет как дела"])
 
     async def test_partial_arriving_in_idle_is_ignored(self):
         partials = []

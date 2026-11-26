@@ -57,6 +57,7 @@ class StreamingSTT:
         self._max_partials = 5
         self._last_partial_text = ""
         self._last_partial_norm = ""
+        self._accumulated = ""
         self._dictated_texts = set()
         self._wake_time = 0
         self._held = False
@@ -122,6 +123,7 @@ class StreamingSTT:
         self._has_typed = False
         self._last_partial_text = ""
         self._last_partial_norm = ""
+        self._accumulated = ""
         self._dictated_texts.clear()
         self._recent_partials.clear()
         self._held = True
@@ -200,6 +202,7 @@ class StreamingSTT:
                 self._has_typed = False
                 self._last_partial_text = ""
                 self._last_partial_norm = ""
+                self._accumulated = ""
                 self._dictated_texts.clear()
                 self._recent_partials.clear()
                 self._wake_time = time.monotonic()
@@ -240,22 +243,30 @@ class StreamingSTT:
                 log.debug("Skipping already typed: '%s'", text)
                 return
 
+            if self._last_partial_text and text.startswith(self._last_partial_text):
+                head = self._accumulated[: len(self._accumulated) - len(self._last_partial_text)]
+                self._accumulated = head + text
+            else:
+                self._accumulated = f"{self._accumulated} {text}".strip()
+
             self._last_partial_text = text
             self._last_partial_norm = norm
-            log.debug("Partial: '%s'", text)
+            log.debug("Partial: '%s' (accumulated: '%s')", text, self._accumulated)
 
             if self._on_partial:
                 self._on_partial(text)
 
     async def _finalize_utterance(self):
-        if not self._last_partial_text:
+        text = self._accumulated or self._last_partial_text
+        if not text:
             return
-        if self.activation != "ptt" and self._is_wake_remnant(self._last_partial_text):
+        if self.activation != "ptt" and self._is_wake_remnant(text):
+            self._accumulated = ""
             self._last_partial_text = ""
             return
 
-        text = self._last_partial_text
-        self._dictated_texts.add(self._last_partial_norm)
+        self._dictated_texts.add(self._normalize(text))
+        self._accumulated = ""
         self._last_partial_text = ""
         self._last_partial_norm = ""
 
@@ -307,6 +318,7 @@ class StreamingSTT:
             if self._on_final:
                 self._on_final(typed_text)
             self._has_typed = True
+            self._accumulated = ""
             self._last_partial_text = ""
             self._last_partial_norm = ""
 
