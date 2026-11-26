@@ -93,12 +93,16 @@ def type_text(text: str, method: str = "xdotool"):
 class Typist:
     LISTENING_MARK = "🎤 ..."
 
-    def __init__(self, method: str, overlay):
+    def __init__(self, method: str, overlay, gate_while_listening: bool = False):
         self.method = method
         self.overlay = overlay
+        self.gate_while_listening = gate_while_listening
         self.formatter = None
         self.live_partial = False
         self.listening = False
+        self._gate = threading.Event()
+        self._gate.set()
+        self._deferred: list[str] = []
 
     def on_partial(self, text: str):
         if text and not text.startswith("🎤"):
@@ -117,22 +121,32 @@ class Typist:
         self.listening = False
         if self.formatter:
             self.formatter.submit(text)
+        elif not self._gate.is_set():
+            self._deferred.append(text)
         else:
             self(text)
 
     def on_state_change(self, old: State, new_state: State):
         if new_state == State.DICTATING:
             self.listening = True
+            if self.gate_while_listening:
+                self._gate.clear()
         elif new_state == State.IDLE:
             self.listening = False
             self.live_partial = False
-        if self.overlay:
-            if new_state == State.IDLE:
-                self.hide_if_idle()
-            elif new_state == State.DICTATING:
-                self.overlay.show(self.LISTENING_MARK)
+        if self.overlay and new_state == State.DICTATING:
+            self.overlay.show(self.LISTENING_MARK)
+        if new_state == State.IDLE:
+            self.open_gate()
         if self.formatter and new_state == State.DICTATING:
             self.formatter.reset()
+
+    def open_gate(self):
+        self._gate.set()
+        deferred, self._deferred = self._deferred, []
+        for text in deferred:
+            self(text)
+        self.hide_if_idle()
 
     def hide_if_idle(self):
         if (
@@ -144,6 +158,7 @@ class Typist:
             self.overlay.hide()
 
     def __call__(self, text: str):
+        self._gate.wait()
         type_text(text, self.method)
         self.hide_if_idle()
 

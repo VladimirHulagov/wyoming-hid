@@ -2,6 +2,7 @@ import asyncio
 import importlib.util
 import signal
 import sys
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -238,3 +239,56 @@ class TestTypist(unittest.IsolatedAsyncioTestCase):
             signal.signal(signal.SIGINT, original)
             signal.signal(signal.SIGTERM, original_term)
         self.assertEqual(events, [("close",)])
+
+
+class TestTypistGate(unittest.IsolatedAsyncioTestCase):
+    def make(self, gate):
+        module = load_entry_module()
+        overlay = FakeOverlay()
+        typing = module.Typist("xdotool", overlay, gate_while_listening=gate)
+        return module, overlay, typing
+
+    def typed(self, run):
+        return [call.args[0] for call in run.call_args_list]
+
+    async def test_raw_text_is_typed_after_idle_in_order(self):
+        module, overlay, typing = self.make(True)
+        with patch.object(module.subprocess, "run") as run:
+            typing.on_state_change(module.State.IDLE, module.State.DICTATING)
+            typing.on_final("привет")
+            typing.on_final(" как дела")
+            run.assert_not_called()
+            typing.on_state_change(module.State.DICTATING, module.State.IDLE)
+        self.assertEqual(self.typed(run), [
+            ["xdotool", "type", "--clearmodifiers", "--delay", "0", "--", "привет"],
+            ["xdotool", "type", "--clearmodifiers", "--delay", "0", "--", " как дела"],
+        ])
+        self.assertEqual(overlay.calls[-1], ("hide",))
+
+    async def test_raw_text_is_typed_at_once_without_the_gate(self):
+        module, overlay, typing = self.make(False)
+        with patch.object(module.subprocess, "run") as run:
+            typing.on_state_change(module.State.IDLE, module.State.DICTATING)
+            typing.on_final("привет")
+        self.assertEqual(len(self.typed(run)), 1)
+
+    async def test_formatted_text_waits_for_idle(self):
+        module, overlay, typing = self.make(True)
+        worker = threading.Thread(target=lambda: typing("Привет."))
+        with patch.object(module.subprocess, "run") as run:
+            typing.on_state_change(module.State.IDLE, module.State.DICTATING)
+            worker.start()
+            await asyncio.sleep(0.05)
+            run.assert_not_called()
+            typing.on_state_change(module.State.DICTATING, module.State.IDLE)
+            worker.join(2)
+        self.assertEqual(len(self.typed(run)), 1)
+        self.assertFalse(worker.is_alive())
+
+    async def test_open_gate_types_deferred_text(self):
+        module, overlay, typing = self.make(True)
+        with patch.object(module.subprocess, "run") as run:
+            typing.on_state_change(module.State.IDLE, module.State.DICTATING)
+            typing.on_final("привет")
+            typing.open_gate()
+        self.assertEqual(len(self.typed(run)), 1)
