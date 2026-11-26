@@ -1381,11 +1381,19 @@ git commit -m "feat: type the texts of a held session after the release"
 
 In `tests/test_entry.py`:
 
-1. Add `import contextlib` after `import asyncio`:
+1. Add `import contextlib` after `import asyncio` and `import websockets` with the `State`
+   import after `from unittest.mock import patch`:
 ```python
 import asyncio
 import contextlib
 import importlib.util
+```
+and later in the import section:
+```python
+from unittest.mock import patch
+
+import websockets
+from streaming import State
 ```
 
 2. Delete the whole method `test_shutdown_types_pending_and_closes_formatter` from `TestTypist` (from its `async def` line up to the line before `class TestTypistGate`). Keep exactly one blank line between the two classes. The test moves to `TestRunStreaming` below, rewritten for the new behavior.
@@ -1524,6 +1532,10 @@ class FakeStreamingSTT:
         self.presses = 0
         self.aborts = 0
         self.sent = []
+        self.on_final = on_final
+        self.on_state_change = on_state_change
+        self.fail_next_send = False
+        self.open = False
         FakeStreamingSTT.instances.append(self)
 
     async def start_session(self):
@@ -1531,14 +1543,22 @@ class FakeStreamingSTT:
 
     async def press(self):
         self.presses += 1
+        self.open = True
+        self.on_state_change(State.IDLE, State.DICTATING)
 
     async def abort(self):
         self.aborts += 1
+        if self.open:
+            self.open = False
+            self.on_state_change(State.DICTATING, State.IDLE)
 
     async def result_reader(self, idle_timeout_chunks=6):
         await asyncio.sleep(3600)
 
     async def send_audio(self, data):
+        if self.fail_next_send:
+            self.fail_next_send = False
+            raise websockets.ConnectionClosed(None, None)
         self.sent.append(data)
 
 
@@ -1651,10 +1671,104 @@ class TestRunStreaming(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(stt.starts, 0)
             finally:
                 await self.stop(task)
+
+    async def test_connection_loss_while_held_types_the_deferred_text(self):
+        module = load_entry_module()
+        typing = module.Typist("xdotool", None, gate_while_listening=True)
+        with restored_signals(), fake_entry_io(module):
+            task, stt = await self.start(
+                module,
+                typing=typing,
+                activation="ptt",
+                key_monitor=SimpleNamespace(pressed=True),
+                key_dispatcher=module.KeyDispatcher(),
+            )
+            try:
+                for _ in range(300):
+                    if stt.presses == 1:
+                        break
+                    await asyncio.sleep(0.01)
+                self.assertEqual(stt.presses, 1)
+                with patch.object(module.subprocess, "run") as run:
+                    stt.on_final("привет")
+                    await asyncio.sleep(0.05)
+                    self.assertEqual(run.call_args_list, [])
+                    stt.fail_next_send = True
+                    for _ in range(300):
+                        if len(run.call_args_list) == 1:
+                            break
+                        await asyncio.sleep(0.01)
+                    self.assertEqual(len(run.call_args_list), 1)
+                    self.assertIn("привет", run.call_args_list[0].args[0])
+            finally:
+                await self.stop(task)
+        self.assertEqual(stt.aborts, 1)
+
+    async def test_shutdown_while_held_opens_the_gate(self):
+        module = load_entry_module()
+        events = []
+        typing = module.Typist("xdotool", None, gate_while_listening=True)
+        typing.formatter = FakeFormatter(events)
+        worker = threading.Thread(target=lambda: typing("Застрявший текст"))
+        with restored_signals(), fake_entry_io(module):
+            task, stt = await self.start(
+                module,
+                typing=typing,
+                activation="ptt",
+                key_monitor=SimpleNamespace(pressed=True),
+                key_dispatcher=module.KeyDispatcher(),
+            )
+            try:
+                for _ in range(300):
+                    if stt.presses == 1:
+                        break
+                    await asyncio.sleep(0.01)
+                self.assertEqual(stt.presses, 1)
+                with patch.object(module.subprocess, "run") as run:
+                    worker.start()
+                    await asyncio.sleep(0.05)
+                    self.assertEqual(run.call_args_list, [])
+                    await self.stop(task)
+                    worker.join(2)
+                self.assertFalse(worker.is_alive())
+                self.assertEqual([call.args[0][-1] for call in run.call_args_list], ["Застрявший текст"])
+            finally:
+                typing.open_gate()
+                worker.join(2)
+        self.assertEqual(events, [("reset",), ("close",)])
+        self.assertEqual(stt.aborts, 1)
 ```
 
 Run: `python3 -m pytest tests/test_entry.py -q`
-Expected: `8 failed, 14 passed`. The five `TestKeyDispatcher` tests and three `TestRunStreaming` tests fail; `test_shutdown_types_pending_and_closes_formatter` passes.
+Expected: `10 failed, 15 passed`. The five `TestKeyDispatcher` tests and four `TestRunStreaming` tests fail; `test_shutdown_types_pending_and_closes_formatter` passes.
+
+Also two review-driven additions:
+
+1. Append to `TestTypistGate` (a regression net for repeated holds):
+```python
+    async def test_gate_closes_again_on_the_next_hold(self):
+        module, overlay, typing = self.make(True)
+        with patch.object(module.subprocess, "run") as run:
+            typing.on_state_change(module.State.IDLE, module.State.DICTATING)
+            typing.on_final("первая")
+            typing.on_state_change(module.State.DICTATING, module.State.IDLE)
+            self.assertEqual(len(self.typed(run)), 1)
+            typing.on_state_change(module.State.IDLE, module.State.DICTATING)
+            typing.on_final("вторая")
+            self.assertEqual(len(self.typed(run)), 1)
+            typing.on_state_change(module.State.DICTATING, module.State.IDLE)
+        self.assertEqual(len(self.typed(run)), 2)
+```
+
+2. In `wyoming-hid.py`, change `Typist.__call__` so a blocked gate is visible in the log:
+```python
+    def __call__(self, text: str):
+        if not self._gate.is_set():
+            log.debug("Typing waits for the session to end: %r", text)
+        self._gate.wait()
+        type_text(text, self.method)
+        self.hide_if_idle()
+```
 
 - [ ] **Step 2: Dispatch key events**
 
@@ -1874,7 +1988,7 @@ What changed: `activation`, `key_monitor` and `key_dispatcher` parameters; the d
 - [ ] **Step 4: Run everything**
 
 Run: `python3 -m pytest tests -q`
-Expected: `144 passed, 1 warning, 16 subtests passed`
+Expected: `147 passed, 1 warning, 16 subtests passed`
 
 - [ ] **Step 5: Commit**
 
@@ -1996,7 +2110,7 @@ class TestMain(unittest.TestCase):
 ```
 
 Run: `python3 -m pytest tests/test_entry.py -q`
-Expected: `4 failed, 22 passed`
+Expected: `4 failed, 26 passed`
 
 - [ ] **Step 2: Implement the startup**
 
@@ -2103,7 +2217,7 @@ def main():
 - [ ] **Step 3: Run everything**
 
 Run: `python3 -m pytest tests -q`
-Expected: `148 passed, 1 warning, 16 subtests passed`
+Expected: `151 passed, 1 warning, 16 subtests passed`
 
 Run: `python3 -m py_compile wyoming-hid.py streaming.py hotkey.py && python3 wyoming-hid.py --help`
 Expected: the usage text of `wyoming-hid.py` (one `DeprecationWarning` about `audioop` is known).
@@ -2257,7 +2371,7 @@ Requirements and limitations:
 ````
 
 Run: `python3 -m pytest tests -q`
-Expected: `148 passed, 1 warning, 16 subtests passed`
+Expected: `151 passed, 1 warning, 16 subtests passed`
 
 - [ ] **Step 4: Commit**
 
