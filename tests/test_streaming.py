@@ -1,4 +1,5 @@
 import asyncio
+import time
 import unittest
 
 from streaming import State, StreamingSTT
@@ -142,14 +143,16 @@ class TestVoiceMode(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(finals, ["привет", " как дела"])
 
     async def test_stop_phrase_types_the_phrase_and_returns_to_idle(self):
+        partials = []
         finals = []
         states = []
-        stt = make_stt(finals=finals, states=states)
+        stt = make_stt(partials, finals=finals, states=states)
         await stt._handle_partial("голосовой ввод")
         stt._wake_time -= 10
         await stt._handle_partial("привет")
         await stt._handle_partial("стоп ввод")
         self.assertEqual(states, [State.DICTATING, State.IDLE])
+        self.assertEqual(partials, ["🎤 ...", "привет", ""])
         self.assertEqual(finals, ["привет"])
 
     async def test_server_final_types_and_restarts_the_session(self):
@@ -188,6 +191,200 @@ class TestVoiceMode(unittest.IsolatedAsyncioTestCase):
         await stt._handle_final("привет")
         await stt._finalize_utterance()
         self.assertEqual(finals, ["привет"])
+
+    async def test_result_reader_dispatches_partial_and_final(self):
+        partials = []
+        finals = []
+        stt = make_stt(partials=partials, finals=finals)
+        stt.recv_timeout = 0.05
+        stt.state = State.DICTATING
+        messages = [
+            '{"not json at all',
+            '{"type": "partial"}',
+            '{"type": "partial", "text": "при"}',
+            '{"type": "transcript", "text": "при"}',
+            '{"type": "transcript", "text": "привет", "is_final": false}',
+            '{"type": "transcript", "text": "привет"}',
+            '{"type": "transcript", "text": "привет", "is_final": true}',
+        ]
+
+        class ScriptedWS:
+            def __init__(self):
+                self.sent = []
+                self.index = 0
+
+            async def send(self, data):
+                self.sent.append(data)
+
+            async def recv(self):
+                if self.index < len(messages):
+                    message = messages[self.index]
+                    self.index += 1
+                    return message
+                await asyncio.sleep(3600)
+
+        stt.ws = ScriptedWS()
+        task = asyncio.create_task(stt.result_reader())
+        await asyncio.sleep(0.2)
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        self.assertEqual(partials, ["при", "", "привет", ""])
+        self.assertEqual(finals, ["при", " привет"])
+        self.assertEqual(stt.ws.sent, ['{"type": "start"}', '{"type": "start"}'])
+
+    async def test_shorter_server_final_drops_the_pending_remainder(self):
+        finals = []
+        stt = make_stt(finals=finals)
+        stt.state = State.DICTATING
+        await stt._handle_partial("привет мир как")
+        await stt._handle_final("привет")
+        self.assertEqual(finals, ["привет"])
+        await run_idle_ticks(stt)
+        self.assertEqual(finals, ["привет"])
+        self.assertEqual(stt.state, State.IDLE)
+
+
+class TestPushToTalk(unittest.IsolatedAsyncioTestCase):
+    async def wait_for_idle(self, stt, timeout=2.0):
+        deadline = time.monotonic() + timeout
+        while stt.state == State.DICTATING and time.monotonic() < deadline:
+            await asyncio.sleep(0.005)
+        self.assertEqual(stt.state, State.IDLE)
+
+    async def test_press_starts_session_and_opens_audio(self):
+        stt = make_stt(activation="ptt")
+        self.assertFalse(stt.accepts_audio)
+        await stt.press()
+        self.assertEqual(stt.ws.sent, ['{"type": "start"}'])
+        self.assertEqual(stt.state, State.DICTATING)
+        self.assertTrue(stt.accepts_audio)
+
+    async def test_release_closes_audio_at_once_and_finalizes_after_the_drain(self):
+        finals = []
+        states = []
+        stt = make_stt(finals=finals, states=states, activation="ptt")
+        await stt.press()
+        await stt._handle_partial("привет")
+        await stt.release(drain=0.05)
+        self.assertFalse(stt.accepts_audio)
+        self.assertEqual(finals, [])
+        self.assertEqual(stt.state, State.DICTATING)
+        await self.wait_for_idle(stt)
+        self.assertEqual(finals, ["привет"])
+        self.assertEqual(states, [State.DICTATING, State.IDLE])
+
+    async def test_empty_press_types_nothing(self):
+        finals = []
+        stt = make_stt(finals=finals, activation="ptt")
+        await stt.press()
+        await stt.release(drain=0.01)
+        await self.wait_for_idle(stt)
+        self.assertEqual(finals, [])
+
+    async def test_wake_and_stop_phrases_are_dictation(self):
+        partials = []
+        finals = []
+        stt = make_stt(partials, finals, activation="ptt")
+        await stt.press()
+        await stt._handle_partial("голосовой")
+        await stt._handle_partial("голосовой ввод")
+        await stt._handle_partial("стоп ввод")
+        self.assertEqual(stt.state, State.DICTATING)
+        self.assertEqual(partials, ["голосовой", "голосовой ввод", "стоп ввод"])
+        await stt.release(drain=0.01)
+        await self.wait_for_idle(stt)
+        self.assertEqual(finals, ["стоп ввод"])
+
+    async def test_partial_arriving_in_idle_is_ignored(self):
+        partials = []
+        stt = make_stt(partials, activation="ptt")
+        await stt._handle_partial("привет")
+        self.assertEqual(stt.state, State.IDLE)
+        self.assertEqual(partials, [])
+
+    async def test_pause_while_held_finalizes_and_keeps_the_session(self):
+        finals = []
+        states = []
+        stt = make_stt(finals=finals, states=states, activation="ptt")
+        await stt.press()
+        await stt._handle_partial("привет")
+        await run_idle_ticks(stt)
+        self.assertEqual(finals, ["привет"])
+        self.assertEqual(states, [State.DICTATING])
+        self.assertTrue(stt.accepts_audio)
+
+    async def test_silence_while_held_keeps_the_session(self):
+        states = []
+        stt = make_stt(states=states, activation="ptt")
+        await stt.press()
+        await run_idle_ticks(stt)
+        self.assertEqual(states, [State.DICTATING])
+        self.assertTrue(stt.accepts_audio)
+
+    async def test_press_during_drain_finalizes_the_previous_phrase(self):
+        finals = []
+        stt = make_stt(finals=finals, activation="ptt")
+        await stt.press()
+        await stt._handle_partial("первая")
+        await stt.release(drain=0.05)
+        await stt.press()
+        self.assertEqual(finals, ["первая"])
+        self.assertEqual(stt.state, State.DICTATING)
+        self.assertTrue(stt.accepts_audio)
+        await stt._handle_partial("вторая")
+        await asyncio.sleep(0.1)
+        self.assertEqual(stt.state, State.DICTATING)
+        await stt.release(drain=0.01)
+        await self.wait_for_idle(stt)
+        self.assertEqual(finals, ["первая", "вторая"])
+        self.assertEqual(stt.ws.sent, ['{"type": "start"}', '{"type": "start"}'])
+
+    async def test_server_final_during_drain_types_once(self):
+        finals = []
+        stt = make_stt(finals=finals, activation="ptt")
+        await stt.press()
+        await stt._handle_partial("привет")
+        await stt.release(drain=0.05)
+        await stt._handle_final("привет")
+        self.assertEqual(finals, ["привет"])
+        await self.wait_for_idle(stt)
+        self.assertEqual(finals, ["привет"])
+
+    async def test_late_final_after_idle_is_ignored(self):
+        finals = []
+        stt = make_stt(finals=finals, activation="ptt")
+        await stt.press()
+        await stt._handle_partial("привет")
+        await stt.release(drain=0.01)
+        await self.wait_for_idle(stt)
+        await stt._handle_final("привет")
+        self.assertEqual(finals, ["привет"])
+        self.assertEqual(stt.ws.sent, ['{"type": "start"}'])
+
+    async def test_partial_already_typed_is_skipped(self):
+        partials = []
+        finals = []
+        stt = make_stt(partials, finals, activation="ptt")
+        await stt.press()
+        await stt._handle_final("привет")
+        await stt._handle_partial("привет")
+        self.assertEqual(partials, [""])
+        await stt.release(drain=0.01)
+        await self.wait_for_idle(stt)
+        self.assertEqual(finals, ["привет"])
+
+    async def test_abort_types_the_phrase_in_progress(self):
+        finals = []
+        stt = make_stt(finals=finals, activation="ptt")
+        await stt.press()
+        await stt._handle_partial("привет")
+        await stt.abort()
+        self.assertEqual(finals, ["привет"])
+        self.assertEqual(stt.state, State.IDLE)
+        self.assertFalse(stt.accepts_audio)
 
 
 if __name__ == "__main__":

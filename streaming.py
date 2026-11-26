@@ -6,13 +6,25 @@ import json
 import logging
 import time
 from enum import Enum, auto
+from typing import Optional
 
 log = logging.getLogger("wyoming-hid")
+
+RELEASE_DRAIN_S = 0.5
 
 
 class State(Enum):
     IDLE = auto()
     DICTATING = auto()
+
+
+def log_task_exception(task) -> None:
+    try:
+        task.result()
+    except asyncio.CancelledError:
+        pass
+    except Exception as e:
+        log.error("Task failed: %s", e)
 
 
 class StreamingSTT:
@@ -25,11 +37,13 @@ class StreamingSTT:
         on_final=None,
         on_state_change=None,
         defer_overlay_hide: bool = False,
+        activation: str = "voice",
     ):
         self.ws = ws
         self.wake_norm = self._normalize(wake_phrase)
         self.wake_words = set(self.wake_norm.split())
         self.stop_norm = self._normalize(stop_phrase) if stop_phrase else None
+        self.activation = activation
         self.state = State.IDLE
         self._on_partial = on_partial
         self._on_final = on_final
@@ -45,6 +59,12 @@ class StreamingSTT:
         self._last_partial_norm = ""
         self._dictated_texts = set()
         self._wake_time = 0
+        self._held = False
+        self._release_task: Optional[asyncio.Task] = None
+
+    @property
+    def accepts_audio(self) -> bool:
+        return self.activation != "ptt" or (self._held and self.state == State.DICTATING)
 
     @staticmethod
     def _normalize(text: str) -> str:
@@ -68,6 +88,52 @@ class StreamingSTT:
     async def start_session(self):
         await self.ws.send(json.dumps({"type": "start"}))
 
+    async def press(self):
+        self._cancel_release()
+        if self.state == State.DICTATING:
+            await self._end_session()
+        await self.ws.send(json.dumps({"type": "start"}))
+        self._begin_session()
+
+    async def release(self, drain: float = RELEASE_DRAIN_S):
+        if self.state != State.DICTATING:
+            return
+        self._held = False
+        self._release_task = asyncio.create_task(self._drain_and_end(drain))
+        self._release_task.add_done_callback(log_task_exception)
+
+    async def abort(self):
+        self._cancel_release()
+        if self.state == State.DICTATING:
+            await self._end_session()
+
+    def _cancel_release(self):
+        if self._release_task is not None:
+            self._release_task.cancel()
+            self._release_task = None
+
+    async def _drain_and_end(self, drain: float):
+        await asyncio.sleep(drain)
+        await self._end_session()
+
+    def _begin_session(self):
+        self._idle_counter = 0
+        self._has_typed = False
+        self._last_partial_text = ""
+        self._last_partial_norm = ""
+        self._dictated_texts.clear()
+        self._recent_partials.clear()
+        self._held = True
+        self._set_state(State.DICTATING)
+
+    async def _end_session(self):
+        if self.state != State.DICTATING:
+            return
+        self._held = False
+        await self._finalize_utterance()
+        self._dictated_texts.clear()
+        self._set_state(State.IDLE)
+
     async def result_reader(self, idle_timeout_chunks: int = 6):
         finalize_chunks = 1
         try:
@@ -78,10 +144,13 @@ class StreamingSTT:
                     if self.state == State.DICTATING:
                         self._idle_counter += 1
                         if self._idle_counter >= finalize_chunks:
-                            in_grace = time.monotonic() - self._wake_time < 3.0
+                            in_grace = (
+                                self.activation != "ptt"
+                                and time.monotonic() - self._wake_time < 3.0
+                            )
                             if self._last_partial_text and not in_grace:
                                 await self._finalize_utterance()
-                            elif not self._last_partial_text:
+                            elif not self._last_partial_text and self.activation != "ptt":
                                 self._set_state(State.IDLE)
                                 self._dictated_texts.clear()
                             self._idle_counter = 0
@@ -113,6 +182,7 @@ class StreamingSTT:
 
     async def _handle_partial(self, text: str):
         norm = self._normalize(text)
+        ptt = self.activation == "ptt"
 
         self._recent_partials.append(norm)
         if len(self._recent_partials) > self._max_partials:
@@ -120,6 +190,9 @@ class StreamingSTT:
         combined = " ".join(self._recent_partials)
 
         if self.state == State.IDLE:
+            if ptt:
+                log.debug("Ignored partial in idle: '%s'", text)
+                return
             if self.wake_norm in norm or self.wake_norm in combined:
                 self._set_state(State.DICTATING)
                 self._idle_counter = 0
@@ -143,23 +216,24 @@ class StreamingSTT:
 
             self._idle_counter = 0
 
-            if self.stop_norm and (self.stop_norm in norm or self.stop_norm in combined):
-                if self._last_partial_text and not self._is_wake_remnant(self._last_partial_text):
-                    await self._finalize_utterance()
-                self._set_state(State.IDLE)
-                self._dictated_texts.clear()
-                self._recent_partials.clear()
-                return
+            if not ptt:
+                if self.stop_norm and (self.stop_norm in norm or self.stop_norm in combined):
+                    if self._last_partial_text and not self._is_wake_remnant(self._last_partial_text):
+                        await self._finalize_utterance()
+                    self._set_state(State.IDLE)
+                    self._dictated_texts.clear()
+                    self._recent_partials.clear()
+                    return
 
-            in_grace = time.monotonic() - self._wake_time < 3.0
-            if in_grace:
-                if self._on_partial:
-                    self._on_partial("🎤 " + text)
-                return
+                in_grace = time.monotonic() - self._wake_time < 3.0
+                if in_grace:
+                    if self._on_partial:
+                        self._on_partial("🎤 " + text)
+                    return
 
-            if self._is_wake_remnant(text):
-                log.debug("Skipping wake remnant: '%s'", text)
-                return
+                if self._is_wake_remnant(text):
+                    log.debug("Skipping wake remnant: '%s'", text)
+                    return
 
             if norm in self._dictated_texts:
                 log.debug("Skipping already typed: '%s'", text)
@@ -174,7 +248,7 @@ class StreamingSTT:
     async def _finalize_utterance(self):
         if not self._last_partial_text:
             return
-        if self._is_wake_remnant(self._last_partial_text):
+        if self.activation != "ptt" and self._is_wake_remnant(self._last_partial_text):
             self._last_partial_text = ""
             return
 
@@ -197,9 +271,10 @@ class StreamingSTT:
 
     async def _handle_final(self, text: str):
         norm = self._normalize(text)
+        ptt = self.activation == "ptt"
 
         if self.state == State.IDLE:
-            if self.wake_norm in norm:
+            if not ptt and self.wake_norm in norm:
                 self._set_state(State.DICTATING)
                 self._idle_counter = 0
                 self._has_typed = False
@@ -209,14 +284,15 @@ class StreamingSTT:
         if self.state == State.DICTATING:
             self._idle_counter = 0
 
-            if self.stop_norm and self.stop_norm in norm:
-                self._set_state(State.IDLE)
-                self._dictated_texts.clear()
-                self._recent_partials.clear()
-                return
+            if not ptt:
+                if self.stop_norm and self.stop_norm in norm:
+                    self._set_state(State.IDLE)
+                    self._dictated_texts.clear()
+                    self._recent_partials.clear()
+                    return
 
-            if self._is_wake_remnant(text):
-                return
+                if self._is_wake_remnant(text):
+                    return
 
             if norm in self._dictated_texts:
                 return
