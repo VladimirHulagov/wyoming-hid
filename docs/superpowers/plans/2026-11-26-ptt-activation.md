@@ -605,7 +605,7 @@ The change is the two lines after `self._has_typed = True`.
 - [ ] **Step 5: Run everything**
 
 Run: `python3 -m pytest tests -q`
-Expected: `113 passed, 1 warning, 16 subtests passed`
+Expected: `117 passed, 1 warning, 16 subtests passed`
 
 - [ ] **Step 6: Commit**
 
@@ -1106,7 +1106,7 @@ Expected: `27 passed`
 - [ ] **Step 3: Run everything**
 
 Run: `python3 -m pytest tests -q`
-Expected: `125 passed, 1 warning, 16 subtests passed`
+Expected: `129 passed, 1 warning, 16 subtests passed`
 
 - [ ] **Step 4: Commit**
 
@@ -1272,7 +1272,7 @@ class Typist:
 - [ ] **Step 3: Run everything**
 
 Run: `python3 -m pytest tests -q`
-Expected: `129 passed, 1 warning, 16 subtests passed`
+Expected: `133 passed, 1 warning, 16 subtests passed`
 
 - [ ] **Step 4: Commit**
 
@@ -1737,7 +1737,7 @@ What changed: `activation`, `key_monitor` and `key_dispatcher` parameters; the d
 - [ ] **Step 4: Run everything**
 
 Run: `python3 -m pytest tests -q`
-Expected: `136 passed, 1 warning, 16 subtests passed`
+Expected: `140 passed, 1 warning, 16 subtests passed`
 
 - [ ] **Step 5: Commit**
 
@@ -1966,7 +1966,7 @@ def main():
 - [ ] **Step 3: Run everything**
 
 Run: `python3 -m pytest tests -q`
-Expected: `140 passed, 1 warning, 16 subtests passed`
+Expected: `144 passed, 1 warning, 16 subtests passed`
 
 Run: `python3 -m py_compile wyoming-hid.py streaming.py hotkey.py && python3 wyoming-hid.py --help`
 Expected: the usage text of `wyoming-hid.py` (one `DeprecationWarning` about `audioop` is known).
@@ -2120,7 +2120,7 @@ Requirements and limitations:
 ````
 
 Run: `python3 -m pytest tests -q`
-Expected: `140 passed, 1 warning, 16 subtests passed`
+Expected: `144 passed, 1 warning, 16 subtests passed`
 
 - [ ] **Step 4: Commit**
 
