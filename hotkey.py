@@ -90,4 +90,5 @@ class KeyMonitor:
         pressed = self._read_pressed()
         if pressed != self.pressed:
             self.pressed = pressed
+            log.info("PTT %s", "pressed" if pressed else "released")
             self._on_change(pressed)

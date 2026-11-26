@@ -242,6 +242,7 @@ class StreamingSTT:
 
             self._last_partial_text = text
             self._last_partial_norm = norm
+            log.debug("Partial: '%s'", text)
 
             if self._on_partial:
                 self._on_partial(text)

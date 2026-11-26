@@ -374,6 +374,7 @@ def main():
 
     if args.verbose:
         logging.getLogger().setLevel(logging.DEBUG)
+        logging.getLogger("websockets").setLevel(logging.WARNING)
 
     cfg = load_config(Path(args.config))
 

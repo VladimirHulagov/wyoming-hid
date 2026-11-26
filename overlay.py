@@ -5,7 +5,10 @@ import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import GLib, Gtk, Gdk, Pango
 
+import logging
 import threading
+
+log = logging.getLogger("wyoming-hid")
 
 
 class GTKOverlay:
@@ -30,6 +33,10 @@ class GTKOverlay:
 
         screen = self._window.get_screen()
         visual = screen.get_rgba_visual()
+        log.info(
+            "Overlay: composited=%s, rgba visual=%s",
+            screen.is_composited(), visual is not None,
+        )
         if visual and self._window.is_composited():
             self._window.set_visual(visual)
 
@@ -108,6 +115,7 @@ class GTKOverlay:
             GLib.idle_add(self._do_update, text)
 
     def _do_show(self, text):
+        log.debug("Overlay show: %r", text)
         if self._label:
             self._label.set_text(text)
         if self._window:
@@ -115,11 +123,13 @@ class GTKOverlay:
         return False
 
     def _do_hide(self):
+        log.debug("Overlay hide")
         if self._window:
             self._window.hide()
         return False
 
     def _do_update(self, text):
+        log.debug("Overlay update: %r", text)
         if self._label:
             self._label.set_text(text)
         display = Gdk.Display.get_default()
