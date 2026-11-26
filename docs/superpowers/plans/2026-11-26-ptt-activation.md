@@ -1740,7 +1740,7 @@ class TestRunStreaming(unittest.IsolatedAsyncioTestCase):
 ```
 
 Run: `python3 -m pytest tests/test_entry.py -q`
-Expected: `10 failed, 15 passed`. The five `TestKeyDispatcher` tests and four `TestRunStreaming` tests fail; `test_shutdown_types_pending_and_closes_formatter` passes.
+Expected: `10 failed, 15 passed`. The five `TestKeyDispatcher` tests and five `TestRunStreaming` tests fail; `test_shutdown_types_pending_and_closes_formatter` passes.
 
 Also two review-driven additions:
 
