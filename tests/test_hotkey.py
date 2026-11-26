@@ -1,9 +1,14 @@
+import subprocess
+import sys
 import threading
 import time
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from hotkey import KeyMonitor, KeyMonitorError, is_down
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
 def keymap_with(keycode):
@@ -103,6 +108,35 @@ class TestKeyMonitor(unittest.TestCase):
         time.sleep(0.05)
         self.assertEqual(changes, [])
 
+    def test_read_error_is_logged(self):
+        release = threading.Event()
+        entered = threading.Event()
+        calls = []
+
+        def reader():
+            calls.append(1)
+            if len(calls) == 1:
+                return True
+            entered.set()
+            release.wait(2)
+            raise OSError("connection lost")
+
+        monitor = KeyMonitor(read_pressed=reader, poll_interval=0.001)
+        with self.assertLogs("wyoming-hid", level="ERROR") as logs:
+            monitor.start(lambda pressed: None)
+            self.assertTrue(entered.wait(2))
+            release.set()
+            monitor.stop()
+        self.assertTrue(any("Key monitor stopped" in message for message in logs.output))
+
+    def test_polling_thread_is_daemon(self):
+        monitor = KeyMonitor(read_pressed=FakeReader([False]), poll_interval=0.001)
+        try:
+            monitor.start(lambda pressed: None)
+            self.assertTrue(monitor._thread.daemon)
+        finally:
+            monitor.stop()
+
 
 class TestStartValidation(unittest.TestCase):
     def test_display_error_is_reported(self):
@@ -125,6 +159,45 @@ class TestStartValidation(unittest.TestCase):
         ):
             with self.assertRaisesRegex(KeyMonitorError, "no keycode is mapped"):
                 KeyMonitor("Alt_R").start(lambda pressed: None)
+
+    def test_missing_python_xlib_is_key_monitor_error(self):
+        monitor = KeyMonitor("Alt_R")
+        saved = {name: sys.modules.get(name) for name in ("Xlib", "Xlib.XK", "Xlib.display")}
+        try:
+            for name in saved:
+                sys.modules[name] = None
+            with self.assertRaisesRegex(KeyMonitorError, "python-xlib is not installed"):
+                monitor.start(lambda pressed: None)
+        finally:
+            for name, module in saved.items():
+                if module is None:
+                    sys.modules.pop(name, None)
+                else:
+                    sys.modules[name] = module
+
+
+class TestModuleImports(unittest.TestCase):
+    def test_module_imports_without_python_xlib(self):
+        blocker = (
+            "import os, sys\n"
+            "class Block:\n"
+            "    def find_spec(self, name, path=None, target=None):\n"
+            "        if name == 'Xlib' or name.startswith('Xlib.'):\n"
+            "            raise ImportError('blocked')\n"
+            "        return None\n"
+            "sys.meta_path.insert(0, Block())\n"
+            "sys.path.insert(0, os.getcwd())\n"
+            "import hotkey\n"
+            "print('ok')\n"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", blocker],
+            capture_output=True,
+            text=True,
+            cwd=REPO_ROOT,
+            timeout=30,
+        )
+        self.assertIn("ok", result.stdout, result.stderr)
 
 
 if __name__ == "__main__":
