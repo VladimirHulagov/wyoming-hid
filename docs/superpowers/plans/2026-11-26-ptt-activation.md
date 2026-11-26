@@ -307,6 +307,12 @@ git add hotkey.py tests/test_hotkey.py
 git commit -m "feat: poll the push-to-talk key through Xlib"
 ```
 
+Added during execution: the code quality review required four guard tests, committed as
+`7f62d34 test: pin the key monitor guards` on top of this task. They pin that the error path
+logs `Key monitor stopped`, that the polling thread is a daemon, that a missing python-xlib
+raises `KeyMonitorError("python-xlib is not installed")` and that `hotkey` imports at module
+level without python-xlib. The full-suite counts in the tasks below include those four tests.
+
 ---
 
 ### Task 2: Voice mode pinned with tests, double typing fixed
