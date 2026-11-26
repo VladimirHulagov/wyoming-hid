@@ -855,7 +855,7 @@ instead of re-typing the stale partial.
 ```
 
 Run: `python3 -m pytest tests/test_streaming.py -q -k TestPushToTalk`
-Expected: `12 failed, 5 deselected`, the errors mention `unexpected keyword argument 'activation'`
+Expected: `12 failed, 17 deselected`, the errors mention `unexpected keyword argument 'activation'`
 
 - [ ] **Step 2: Implement the ptt mode**
 
