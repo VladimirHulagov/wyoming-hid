@@ -33,15 +33,19 @@ class GTKOverlay:
 
         screen = self._window.get_screen()
         visual = screen.get_rgba_visual()
+        composited = visual is not None and self._window.is_composited()
         log.info(
-            "Overlay: composited=%s, rgba visual=%s",
-            screen.is_composited(), visual is not None,
+            "Overlay: composited=%s, rgba visual=%s, fallback=%s",
+            screen.is_composited(), visual is not None, not composited,
         )
-        if visual and self._window.is_composited():
+        if composited:
             self._window.set_visual(visual)
-
-        self._window.set_app_paintable(True)
-        self._window.connect("draw", self._on_draw)
+        else:
+            self._window.set_visual(screen.get_system_visual())
+        self._composited = composited
+        if composited:
+            self._window.set_app_paintable(True)
+            self._window.connect("draw", self._on_draw)
         self._window.connect("screen-changed", self._on_screen_changed)
 
         self._label = Gtk.Label()
@@ -54,15 +58,28 @@ class GTKOverlay:
         self._label.set_margin_end(20)
 
         css_provider = Gtk.CssProvider()
+        if composited:
+            background = f"background-color: rgba(30, 30, 30, {self._opacity});"
+            border = "border: 1px solid rgba(255, 255, 255, 0.25);"
+        else:
+            background = "background-color: #2E2E2E;"
+            border = "border: 1px solid #6A6A6A;"
         css = f"""
+        window {{
+            {background}
+            {border}
+        }}
         label {{
-            color: white;
+            color: #FFFFFF;
             font-size: {self._font_size}px;
             font-weight: bold;
         }}
         """
         css_provider.load_from_data(css.encode())
         self._label.get_style_context().add_provider(
+            css_provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+        )
+        self._window.get_style_context().add_provider(
             css_provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
         )
 
