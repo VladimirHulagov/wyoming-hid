@@ -1,6 +1,7 @@
 import asyncio
 import time
 import unittest
+from unittest.mock import patch
 
 from streaming import State, StreamingSTT
 
@@ -363,7 +364,7 @@ class TestPushToTalk(unittest.IsolatedAsyncioTestCase):
         await stt.release(drain=0.01)
         await self.wait_for_idle(stt)
         self.assertEqual(finals, ["первая", "вторая"])
-        self.assertEqual(stt.ws.sent, ['{"type": "start"}', '{"type": "start"}'])
+        self.assertEqual(stt.ws.sent, ['{"type": "start"}', '{"type": "start"}', '{"type": "stop"}'])
 
     async def test_server_final_during_drain_types_once(self):
         finals = []
@@ -385,7 +386,7 @@ class TestPushToTalk(unittest.IsolatedAsyncioTestCase):
         await self.wait_for_idle(stt)
         await stt._handle_final("привет")
         self.assertEqual(finals, ["привет"])
-        self.assertEqual(stt.ws.sent, ['{"type": "start"}'])
+        self.assertEqual(stt.ws.sent, ['{"type": "start"}', '{"type": "stop"}'])
 
     async def test_partial_already_typed_is_skipped(self):
         partials = []
@@ -450,8 +451,8 @@ class TestPushToTalk(unittest.IsolatedAsyncioTestCase):
         await stt.release(drain=0.3)
         await self.wait_for_idle(stt)
         self.assertEqual(finals, ["привет"])
-        self.assertGreaterEqual(time.monotonic() - started, 2.9)
-        self.assertLess(time.monotonic() - started, 5.0)
+        self.assertGreaterEqual(time.monotonic() - started, 1.4)
+        self.assertLess(time.monotonic() - started, 3.5)
 
     async def test_tail_partial_after_the_quiet_window_is_kept(self):
         finals = []
@@ -525,6 +526,19 @@ class TestPushToTalk(unittest.IsolatedAsyncioTestCase):
         await stt.release(drain=0.2)
         await self.wait_for_idle(stt)
         self.assertEqual(finals, ["ре шить"])
+
+    async def test_release_sends_stop_and_types_the_server_final(self):
+        finals = []
+        stt = make_stt(finals=finals, activation="ptt")
+        await stt.press()
+        await stt._handle_partial("привет")
+        with patch("streaming.RELEASE_TAIL_S", 0.2):
+            await stt.release(drain=0.05)
+            await asyncio.sleep(0.3)
+        self.assertIn('{"type": "stop"}', stt.ws.sent)
+        await stt._handle_final("привет решить")
+        await self.wait_for_idle(stt)
+        self.assertEqual(finals, ["привет решить"])
 
     async def test_abort_types_the_phrase_in_progress(self):
         finals = []

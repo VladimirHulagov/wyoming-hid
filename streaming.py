@@ -10,9 +10,9 @@ from typing import Optional
 
 log = logging.getLogger("wyoming-hid")
 
-RELEASE_TAIL_S = 3.0
-RELEASE_DRAIN_S = 1.0
-RELEASE_CAP_S = 6.0
+RELEASE_TAIL_S = 1.5
+RELEASE_DRAIN_S = 1.5
+RELEASE_CAP_S = 5.0
 LATE_WINDOW_S = 6.0
 
 
@@ -127,16 +127,14 @@ class StreamingSTT:
             self._release_task = None
 
     async def _drain_and_end(self, drain: float):
-        started = time.monotonic()
-        last_seen = self._last_partial_at
-        tail_end = started + RELEASE_TAIL_S
-        quiet_at = started + drain
-        deadline = started + RELEASE_CAP_S
-        while time.monotonic() < min(max(tail_end, quiet_at), deadline):
+        await asyncio.sleep(RELEASE_TAIL_S)
+        if self.state != State.DICTATING:
+            return
+        await self.ws.send(json.dumps({"type": "stop"}))
+        quiet_at = time.monotonic() + drain
+        deadline = time.monotonic() + RELEASE_CAP_S
+        while time.monotonic() < min(quiet_at, deadline):
             await asyncio.sleep(0.1)
-            if self._last_partial_at > last_seen:
-                last_seen = self._last_partial_at
-                quiet_at = self._last_partial_at + drain
         await self._end_session()
 
     def _begin_session(self):
@@ -376,7 +374,8 @@ class StreamingSTT:
                 self._on_partial("")
 
             log.info("Final (from server): '%s'", text)
-            await self.ws.send(json.dumps({"type": "start"}))
+            if self._held or self.activation != "ptt":
+                await self.ws.send(json.dumps({"type": "start"}))
 
     def stop(self):
         self._running = False
