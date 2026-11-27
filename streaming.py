@@ -10,9 +10,9 @@ from typing import Optional
 
 log = logging.getLogger("wyoming-hid")
 
-RELEASE_TAIL_S = 1.2
+RELEASE_TAIL_S = 2.5
 RELEASE_DRAIN_S = 1.0
-RELEASE_CAP_S = 3.5
+RELEASE_CAP_S = 4.5
 
 
 class State(Enum):

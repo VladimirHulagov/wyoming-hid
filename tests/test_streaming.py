@@ -433,11 +433,11 @@ class TestPushToTalk(unittest.IsolatedAsyncioTestCase):
     async def test_audio_keeps_flowing_briefly_after_release(self):
         stt = make_stt(activation="ptt")
         await stt.press()
-        await stt.release(drain=2)
+        await stt.release(drain=3)
         self.assertTrue(stt.accepts_audio)
         await asyncio.sleep(0.4)
         self.assertTrue(stt.accepts_audio)
-        await asyncio.sleep(1.0)
+        await asyncio.sleep(2.3)
         self.assertFalse(stt.accepts_audio)
         await stt.abort()
 
