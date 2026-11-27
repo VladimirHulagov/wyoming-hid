@@ -88,20 +88,38 @@ class GTKOverlay:
         self._window.set_size_request(300, 50)
         self._window.show_all()
         self._window.hide()
-
-        display = Gdk.Display.get_default()
-        if display:
-            monitor = display.get_primary_monitor()
-            if monitor is None:
-                monitor = display.get_monitor(0)
-            if monitor:
-                geom = monitor.get_geometry()
-                win_w, win_h = self._window.get_size()
-                x = geom.x + (geom.width - win_w) // 2
-                y = geom.y + geom.height - win_h - 80
-                self._window.move(x, y)
+        self._center_on_active_monitor()
 
         Gtk.main()
+
+    def _center_on_active_monitor(self):
+        display = Gdk.Display.get_default()
+        if display is None or self._window is None:
+            return
+        monitor = self._active_monitor(display)
+        if monitor is None:
+            return
+        geom = monitor.get_geometry()
+        win_w, win_h = self._window.get_size()
+        x = geom.x + (geom.width - win_w) // 2
+        y = geom.y + geom.height - win_h - 80
+        self._window.move(x, y)
+
+    def _active_monitor(self, display):
+        monitor = None
+        try:
+            device_manager = display.get_device_manager()
+            pointer = device_manager.get_client_pointer() if device_manager else None
+            if pointer:
+                _screen, px, py = pointer.get_position()
+                monitor = display.get_monitor_at_point(px, py)
+        except AttributeError:
+            monitor = None
+        if monitor is None:
+            monitor = display.get_primary_monitor()
+        if monitor is None:
+            monitor = display.get_monitor(0)
+        return monitor
 
     def _on_draw(self, widget, cr):
         cr.set_source_rgba(30 / 255, 30 / 255, 30 / 255, self._opacity)
@@ -149,16 +167,5 @@ class GTKOverlay:
         log.debug("Overlay update: %r", text)
         if self._label:
             self._label.set_text(text)
-        display = Gdk.Display.get_default()
-        if display and self._window:
-            monitor = display.get_primary_monitor()
-            if monitor is None:
-                monitor = display.get_monitor(0)
-            if monitor:
-                geom = monitor.get_geometry()
-                win_w, win_h = self._window.get_size()
-                x = geom.x + (geom.width - win_w) // 2
-                y = geom.y + geom.height - win_h - 80
-                self._window.move(x, y)
-                self._window.resize(win_w, win_h)
+        self._center_on_active_monitor()
         return False
