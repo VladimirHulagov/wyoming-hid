@@ -441,6 +441,17 @@ class TestPushToTalk(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(stt.accepts_audio)
         await stt.abort()
 
+    async def test_drain_ends_at_release_plus_quiet(self):
+        finals = []
+        stt = make_stt(finals=finals, activation="ptt")
+        await stt.press()
+        await stt._handle_partial("привет")
+        started = time.monotonic()
+        await stt.release(drain=0.3)
+        await self.wait_for_idle(stt)
+        self.assertEqual(finals, ["привет"])
+        self.assertLess(time.monotonic() - started, 0.55)
+
     async def test_abort_types_the_phrase_in_progress(self):
         finals = []
         stt = make_stt(finals=finals, activation="ptt")

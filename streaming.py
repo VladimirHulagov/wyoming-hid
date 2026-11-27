@@ -124,12 +124,15 @@ class StreamingSTT:
             self._release_task = None
 
     async def _drain_and_end(self, drain: float):
-        deadline = time.monotonic() + RELEASE_CAP_S
-        end_at = time.monotonic() + drain
+        started = time.monotonic()
+        last_seen = self._last_partial_at
+        end_at = started + drain
+        deadline = started + RELEASE_CAP_S
         while time.monotonic() < min(end_at, deadline):
             await asyncio.sleep(0.1)
-            if time.monotonic() - self._last_partial_at < drain:
-                end_at = max(end_at, time.monotonic() + drain)
+            if self._last_partial_at > last_seen:
+                last_seen = self._last_partial_at
+                end_at = self._last_partial_at + drain
         await self._end_session()
 
     def _begin_session(self):
