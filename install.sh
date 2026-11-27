@@ -15,11 +15,16 @@ check_deps() {
             missing+=("$cmd")
         fi
     done
-    for pkg in aiohttp pyaudio PyYAML; do
+    for pkg in aiohttp pyaudio yaml; do
         if ! python3 -c "import ${pkg,,}" 2>/dev/null; then
             missing+=("python3:$pkg")
         fi
     done
+    if grep -qiE '^[[:space:]]*activation:[[:space:]]*ptt' "$CONFIG_FILE" 2>/dev/null; then
+        if ! python3 -c "import Xlib" 2>/dev/null; then
+            missing+=("python3:Xlib")
+        fi
+    fi
     if [ ${#missing[@]} -gt 0 ]; then
         echo "Missing dependencies: ${missing[*]}"
         echo "Install: pip3 install aiohttp pyaudio PyYAML && apt install xdotool"

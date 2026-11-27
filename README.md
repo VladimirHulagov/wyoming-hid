@@ -2,16 +2,16 @@
 
 Voice dictation tool that captures microphone audio, streams it in real-time to a Wyoming-compatible STT server via WebSocket, and types the recognized text using `xdotool` or `ydotool`. Partial recognition results are shown in a floating GTK3 overlay during dictation.
 
-Supports wake-word activation and stop-word deactivation for hands-free operation.
+Two activation modes: push-to-talk (hold a key, the right Alt by default) and voice activation (wake and stop phrases) for hands-free operation.
 
 ## How It Works
 
 1. Captures microphone audio at 44100 Hz, downsamples to 16000 Hz
-2. Continuously streams audio to a Wyoming STT server via WebSocket
-3. State machine: **IDLE** (listening for wake-word) → **LISTENING** → **DICTATING**
+2. Streams audio to a Wyoming STT server via WebSocket
+3. State machine: **IDLE** → **DICTATING**
 4. Partial recognition results displayed in a GTK3 overlay in real-time
 5. Final text typed via `xdotool` (X11) or `ydotool` (Wayland)
-6. Deactivates on stop phrase or idle timeout
+6. The ptt session ends on key release, the voice session on the stop phrase
 7. Auto-reconnects to the server with exponential backoff
 
 ## Requirements
@@ -21,12 +21,14 @@ Supports wake-word activation and stop-word deactivation for hands-free operatio
 - GTK3 (`gir1.2-gtk-3.0`, `python3-gi`)
 - `xdotool` (X11) or `ydotool` (Wayland)
 - Python packages: `pyaudio`, `websockets`, `pyyaml`, `aiohttp`
+- `python-xlib` for push-to-talk (`activation: ptt`)
 
 Install dependencies:
 
 ```bash
 sudo apt install xdotool libportaudio2 python3-pyaudio gir1.2-gtk-3.0 python3-gi
 pip3 install websockets pyyaml aiohttp
+pip3 install python-xlib   # push-to-talk only
 ```
 
 ## Configuration
@@ -45,7 +47,11 @@ user: your_username
 password: your_password
 method: xdotool    # xdotool | ydotool
 
-# Voice activation
+# Activation
+activation: voice     # ptt: hold ptt_key to dictate | voice: say wake_phrase
+ptt_key: Alt_R        # ptt only: the X keysym to hold
+
+# Voice activation (activation: voice)
 wake_phrase: "голосовой ввод"   # say this to start dictation
 stop_phrase: "стоп ввод"        # say this to stop dictation ("" to disable)
 idle_timeout: 15                 # auto-deactivate after N seconds of silence
@@ -55,6 +61,14 @@ overlay: true          # show floating overlay with partial results
 overlay_opacity: 0.8   # overlay transparency (0.0–1.0)
 overlay_font_size: 24  # font size for overlay text
 ```
+
+### Push-to-talk
+
+With `activation: ptt` hold `ptt_key` (the right Alt by default), speak, and release: the full recognized phrase is typed after the release (formatted when the `llm` section is enabled). While the key is held, partial results are shown in the overlay; a pause longer than 3 s types the phrase and keeps the session open. No audio is sent while the key is up.
+
+- X11 and `python-xlib`. The key is polled, not grabbed, so it keeps working in other applications.
+- `ptt_key` is an X keysym name known to python-xlib (`Alt_R`, `Super_R`, `Menu`, ...); unknown names are reported at startup.
+- The microphone stays open for 1.5 s after the release so the server can finalize the stream.
 
 ## LLM Formatting
 
