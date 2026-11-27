@@ -10,9 +10,9 @@ from typing import Optional
 
 log = logging.getLogger("wyoming-hid")
 
-RELEASE_TAIL_S = 1.5
-RELEASE_DRAIN_S = 1.5
-RELEASE_CAP_S = 5.0
+RELEASE_TAIL_S = 3.0
+RELEASE_DRAIN_S = 1.0
+RELEASE_CAP_S = 6.0
 LATE_WINDOW_S = 6.0
 
 

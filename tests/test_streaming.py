@@ -433,11 +433,11 @@ class TestPushToTalk(unittest.IsolatedAsyncioTestCase):
     async def test_audio_keeps_flowing_briefly_after_release(self):
         stt = make_stt(activation="ptt")
         await stt.press()
-        await stt.release(drain=3)
+        await stt.release(drain=4)
         self.assertTrue(stt.accepts_audio)
         await asyncio.sleep(0.4)
         self.assertTrue(stt.accepts_audio)
-        await asyncio.sleep(2.3)
+        await asyncio.sleep(2.8)
         self.assertFalse(stt.accepts_audio)
         await stt.abort()
 
@@ -450,8 +450,8 @@ class TestPushToTalk(unittest.IsolatedAsyncioTestCase):
         await stt.release(drain=0.3)
         await self.wait_for_idle(stt)
         self.assertEqual(finals, ["привет"])
-        self.assertGreaterEqual(time.monotonic() - started, 1.4)
-        self.assertLess(time.monotonic() - started, 3.0)
+        self.assertGreaterEqual(time.monotonic() - started, 2.9)
+        self.assertLess(time.monotonic() - started, 5.0)
 
     async def test_tail_partial_after_the_quiet_window_is_kept(self):
         finals = []
