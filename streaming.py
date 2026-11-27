@@ -10,7 +10,7 @@ from typing import Optional
 
 log = logging.getLogger("wyoming-hid")
 
-RELEASE_DRAIN_S = 0.5
+RELEASE_DRAIN_S = 1.0
 
 
 class State(Enum):
@@ -138,7 +138,7 @@ class StreamingSTT:
         self._set_state(State.IDLE)
 
     async def result_reader(self, idle_timeout_chunks: int = 6):
-        finalize_chunks = 1
+        finalize_chunks = 2 if self.activation == "ptt" else 1
         try:
             while self._running:
                 try:

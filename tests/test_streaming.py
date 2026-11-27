@@ -399,6 +399,25 @@ class TestPushToTalk(unittest.IsolatedAsyncioTestCase):
         await self.wait_for_idle(stt)
         self.assertEqual(finals, ["привет"])
 
+    async def test_pause_finalize_needs_two_silent_ticks_while_held(self):
+        finals = []
+        stt = make_stt(finals=finals, activation="ptt")
+        await stt.press()
+        await stt._handle_partial("привет")
+        stt.recv_timeout = 0.05
+        task = asyncio.create_task(stt.result_reader())
+        await asyncio.sleep(0.07)
+        self.assertEqual(finals, [])
+        await asyncio.sleep(0.07)
+        self.assertEqual(finals, ["привет"])
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        self.assertEqual(stt.state, State.DICTATING)
+        self.assertTrue(stt.accepts_audio)
+
     async def test_abort_types_the_phrase_in_progress(self):
         finals = []
         stt = make_stt(finals=finals, activation="ptt")
