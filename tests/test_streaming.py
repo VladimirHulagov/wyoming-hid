@@ -269,7 +269,7 @@ class TestPushToTalk(unittest.IsolatedAsyncioTestCase):
         await stt.press()
         await stt._handle_partial("привет")
         await stt.release(drain=0.05)
-        self.assertFalse(stt.accepts_audio)
+        self.assertTrue(stt.accepts_audio)
         self.assertEqual(finals, [])
         self.assertEqual(stt.state, State.DICTATING)
         await self.wait_for_idle(stt)
@@ -417,6 +417,27 @@ class TestPushToTalk(unittest.IsolatedAsyncioTestCase):
             pass
         self.assertEqual(stt.state, State.DICTATING)
         self.assertTrue(stt.accepts_audio)
+
+    async def test_late_partials_extend_the_drain(self):
+        finals = []
+        stt = make_stt(finals=finals, activation="ptt")
+        await stt.press()
+        await stt._handle_partial("раз")
+        await stt.release(drain=0.2)
+        for word in ("два", "три", "четыре"):
+            await asyncio.sleep(0.15)
+            await stt._handle_partial(word)
+        await self.wait_for_idle(stt)
+        self.assertEqual(finals, ["раз два три четыре"])
+
+    async def test_audio_keeps_flowing_briefly_after_release(self):
+        stt = make_stt(activation="ptt")
+        await stt.press()
+        await stt.release(drain=2)
+        self.assertTrue(stt.accepts_audio)
+        await asyncio.sleep(0.4)
+        self.assertFalse(stt.accepts_audio)
+        await stt.abort()
 
     async def test_abort_types_the_phrase_in_progress(self):
         finals = []

@@ -10,7 +10,9 @@ from typing import Optional
 
 log = logging.getLogger("wyoming-hid")
 
+RELEASE_TAIL_S = 0.3
 RELEASE_DRAIN_S = 1.0
+RELEASE_CAP_S = 3.5
 
 
 class State(Enum):
@@ -61,11 +63,16 @@ class StreamingSTT:
         self._dictated_texts = set()
         self._wake_time = 0
         self._held = False
+        self._tail_until = 0
+        self._last_partial_at = 0
         self._release_task: Optional[asyncio.Task] = None
 
     @property
     def accepts_audio(self) -> bool:
-        return self.activation != "ptt" or (self._held and self.state == State.DICTATING)
+        return self.activation != "ptt" or (
+            self.state == State.DICTATING
+            and (self._held or time.monotonic() < self._tail_until)
+        )
 
     @staticmethod
     def _normalize(text: str) -> str:
@@ -101,6 +108,8 @@ class StreamingSTT:
         if self.state != State.DICTATING:
             return
         self._held = False
+        self._tail_until = time.monotonic() + RELEASE_TAIL_S
+        self._last_partial_at = time.monotonic()
         self._release_task = asyncio.create_task(self._drain_and_end(drain))
         self._release_task.add_done_callback(log_task_exception)
 
@@ -115,7 +124,12 @@ class StreamingSTT:
             self._release_task = None
 
     async def _drain_and_end(self, drain: float):
-        await asyncio.sleep(drain)
+        deadline = time.monotonic() + RELEASE_CAP_S
+        end_at = time.monotonic() + drain
+        while time.monotonic() < min(end_at, deadline):
+            await asyncio.sleep(0.1)
+            if time.monotonic() - self._last_partial_at < drain:
+                end_at = max(end_at, time.monotonic() + drain)
         await self._end_session()
 
     def _begin_session(self):
@@ -127,6 +141,7 @@ class StreamingSTT:
         self._dictated_texts.clear()
         self._recent_partials.clear()
         self._held = True
+        self._last_partial_at = time.monotonic()
         self._set_state(State.DICTATING)
 
     async def _end_session(self):
@@ -251,6 +266,7 @@ class StreamingSTT:
 
             self._last_partial_text = text
             self._last_partial_norm = norm
+            self._last_partial_at = time.monotonic()
             log.debug("Partial: '%s' (accumulated: '%s')", text, self._accumulated)
 
             if self._on_partial:
