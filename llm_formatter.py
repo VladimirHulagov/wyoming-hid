@@ -30,7 +30,6 @@ MIN_TOKEN_LEN = 3
 FUZZY_MIN_LEN = 4
 FUZZY_RATIO = 0.6
 FAITHFUL_RATIO = 0.9
-FAITHFUL_SHORT_WORDS = 6
 EXTRA_DIVISOR = 7
 MAX_OUTPUT_FACTOR = 2.5
 MAX_OUTPUT_EXTRA = 20
@@ -102,9 +101,7 @@ def looks_faithful(raw: str, out: str) -> bool:
                 matched += 1
                 used.add(index)
                 break
-    missed = len(counted) - matched
-    allowed = 1 if len(counted) <= FAITHFUL_SHORT_WORDS else max(2, len(counted) // 10)
-    if matched / len(counted) < FAITHFUL_RATIO and missed > allowed:
+    if matched / len(counted) < FAITHFUL_RATIO:
         return False
     long_out = [t for t in out_tokens if len(t) >= MIN_TOKEN_LEN and t not in FILLERS]
     extra = [t for t in long_out if not any(_match(t, word) for word in raw_words)]
