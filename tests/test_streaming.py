@@ -464,6 +464,38 @@ class TestPushToTalk(unittest.IsolatedAsyncioTestCase):
         await self.wait_for_idle(stt)
         self.assertEqual(finals, ["раз два"])
 
+    async def test_late_server_final_extends_the_typed_phrase(self):
+        finals = []
+        stt = make_stt(finals=finals, activation="ptt")
+        await stt.press()
+        await stt._handle_partial("раз")
+        await stt.release(drain=0.2)
+        await self.wait_for_idle(stt)
+        self.assertEqual(finals, ["раз"])
+        await stt._handle_final("раз два")
+        self.assertEqual(finals, ["раз", " два"])
+
+    async def test_late_server_final_duplicate_is_ignored(self):
+        finals = []
+        stt = make_stt(finals=finals, activation="ptt")
+        await stt.press()
+        await stt._handle_partial("раз")
+        await stt.release(drain=0.2)
+        await self.wait_for_idle(stt)
+        await stt._handle_final("раз")
+        self.assertEqual(finals, ["раз"])
+
+    async def test_late_server_final_outside_the_window_is_ignored(self):
+        finals = []
+        stt = make_stt(finals=finals, activation="ptt")
+        await stt.press()
+        await stt._handle_partial("раз")
+        await stt.release(drain=0.2)
+        await self.wait_for_idle(stt)
+        stt._late_until = 0
+        await stt._handle_final("раз два")
+        self.assertEqual(finals, ["раз"])
+
     async def test_abort_types_the_phrase_in_progress(self):
         finals = []
         stt = make_stt(finals=finals, activation="ptt")

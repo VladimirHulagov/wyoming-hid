@@ -13,6 +13,7 @@ log = logging.getLogger("wyoming-hid")
 RELEASE_TAIL_S = 1.5
 RELEASE_DRAIN_S = 1.5
 RELEASE_CAP_S = 5.0
+LATE_WINDOW_S = 6.0
 
 
 class State(Enum):
@@ -60,6 +61,8 @@ class StreamingSTT:
         self._last_partial_text = ""
         self._last_partial_norm = ""
         self._accumulated = ""
+        self._last_raw_norm = ""
+        self._late_until = 0
         self._dictated_texts = set()
         self._wake_time = 0
         self._held = False
@@ -142,6 +145,8 @@ class StreamingSTT:
         self._last_partial_text = ""
         self._last_partial_norm = ""
         self._accumulated = ""
+        self._last_raw_norm = ""
+        self._late_until = 0
         self._dictated_texts.clear()
         self._recent_partials.clear()
         self._held = True
@@ -154,6 +159,8 @@ class StreamingSTT:
         self._held = False
         await self._finalize_utterance()
         self._dictated_texts.clear()
+        if self.activation == "ptt" and self._last_raw_norm:
+            self._late_until = time.monotonic() + LATE_WINDOW_S
         self._set_state(State.IDLE)
 
     async def result_reader(self, idle_timeout_chunks: int = 6):
@@ -286,6 +293,7 @@ class StreamingSTT:
             return
 
         self._dictated_texts.add(self._normalize(text))
+        self._last_raw_norm = self._normalize(text)
         self._accumulated = ""
         self._last_partial_text = ""
         self._last_partial_norm = ""
@@ -312,7 +320,26 @@ class StreamingSTT:
                 self._idle_counter = 0
                 self._has_typed = False
                 self._dictated_texts.clear()
-            return
+                return
+            if ptt and time.monotonic() < self._late_until:
+                if norm == self._last_raw_norm or not norm:
+                    log.debug("Ignored duplicate late final: '%s'", text)
+                    return
+                if norm.startswith(self._last_raw_norm):
+                    remainder = text[len(text) - (len(norm) - len(self._last_raw_norm)):]
+                    self._dictated_texts.add(norm)
+                    self._late_until = 0
+                    typed_text = " " + remainder.lstrip()
+                    if self._on_final:
+                        self._on_final(typed_text)
+                    self._has_typed = True
+                    log.info("Late final extends the phrase: '%s'", remainder)
+                    return
+                log.warning("Ignored divergent late final: '%s'", text)
+                return
+            if ptt:
+                log.debug("Ignored late final out of window: '%s'", text)
+                return
 
         if self.state == State.DICTATING:
             self._idle_counter = 0
