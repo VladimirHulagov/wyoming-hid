@@ -305,6 +305,31 @@ class TestKeyDispatcher(unittest.IsolatedAsyncioTestCase):
         dispatcher = module.KeyDispatcher()
         dispatcher.on_change(True)
 
+    async def test_cancel_key_task_cancels_the_pending_press(self):
+        module = load_entry_module()
+        calls = []
+        gate = threading.Event()
+
+        class SlowPressSession:
+            async def press(self):
+                calls.append("press-start")
+                await asyncio.to_thread(gate.wait, 2)
+                calls.append("press-end")
+
+        dispatcher = module.KeyDispatcher()
+        dispatcher.loop = asyncio.get_running_loop()
+        dispatcher.stt = SlowPressSession()
+        dispatcher.on_change(True)
+        for _ in range(300):
+            if calls:
+                break
+            await asyncio.sleep(0.01)
+        dispatcher.cancel_key_task()
+        await asyncio.sleep(0.05)
+        gate.set()
+        await asyncio.sleep(0.05)
+        self.assertEqual(calls, ["press-start"])
+
     async def test_failing_key_task_is_logged(self):
         module = load_entry_module()
 

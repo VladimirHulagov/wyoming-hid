@@ -186,6 +186,11 @@ class KeyDispatcher:
         self._key_task = task
         task.add_done_callback(log_task_exception)
 
+    def cancel_key_task(self):
+        if self._key_task is not None:
+            self._key_task.cancel()
+            self._key_task = None
+
     async def _run_key_event(self, previous, pressed):
         if previous is not None:
             try:
@@ -335,6 +340,7 @@ async def run_streaming(
                             pass
                         if key_dispatcher is not None:
                             key_dispatcher.stt = None
+                            key_dispatcher.cancel_key_task()
                             await stt.abort()
                         stream.stop_stream()
                         stream.close()
