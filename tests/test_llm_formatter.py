@@ -42,6 +42,17 @@ class TestTextHelpers(unittest.TestCase):
     def test_faithful_asr_correction(self):
         self.assertTrue(looks_faithful("может попоавит нет", "Может поправит? Нет."))
 
+    def test_faithful_merged_asr_fragments(self):
+        self.assertTrue(looks_faithful("ре шить", "Решить."))
+
+    def test_faithful_two_asr_fragments_on_a_long_text(self):
+        self.assertTrue(
+            looks_faithful(
+                "и как повысить качество распознавания через микрофон внешний встроенный или может быть в быть большей обработкой и ре шить и",
+                "И как повысить качество распознавания через микрофон: внешний, встроенный — или, может быть, большей обработкой — и решить?",
+            )
+        )
+
     def test_unfaithful_dropped_words(self):
         self.assertFalse(
             looks_faithful("возьми вот эту книжку и посмотри", "Возьми книжку.")
