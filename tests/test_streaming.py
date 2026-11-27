@@ -248,7 +248,7 @@ class TestVoiceMode(unittest.IsolatedAsyncioTestCase):
 
 
 class TestPushToTalk(unittest.IsolatedAsyncioTestCase):
-    async def wait_for_idle(self, stt, timeout=2.0):
+    async def wait_for_idle(self, stt, timeout=4.0):
         deadline = time.monotonic() + timeout
         while stt.state == State.DICTATING and time.monotonic() < deadline:
             await asyncio.sleep(0.005)
@@ -441,7 +441,7 @@ class TestPushToTalk(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(stt.accepts_audio)
         await stt.abort()
 
-    async def test_drain_ends_at_release_plus_quiet(self):
+    async def test_drain_waits_out_the_audio_tail(self):
         finals = []
         stt = make_stt(finals=finals, activation="ptt")
         await stt.press()
@@ -450,7 +450,19 @@ class TestPushToTalk(unittest.IsolatedAsyncioTestCase):
         await stt.release(drain=0.3)
         await self.wait_for_idle(stt)
         self.assertEqual(finals, ["привет"])
-        self.assertLess(time.monotonic() - started, 0.55)
+        self.assertGreaterEqual(time.monotonic() - started, 1.4)
+        self.assertLess(time.monotonic() - started, 3.0)
+
+    async def test_tail_partial_after_the_quiet_window_is_kept(self):
+        finals = []
+        stt = make_stt(finals=finals, activation="ptt")
+        await stt.press()
+        await stt._handle_partial("раз")
+        await stt.release(drain=0.2)
+        await asyncio.sleep(0.3)
+        await stt._handle_partial("два")
+        await self.wait_for_idle(stt)
+        self.assertEqual(finals, ["раз два"])
 
     async def test_abort_types_the_phrase_in_progress(self):
         finals = []

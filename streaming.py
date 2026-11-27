@@ -10,9 +10,9 @@ from typing import Optional
 
 log = logging.getLogger("wyoming-hid")
 
-RELEASE_TAIL_S = 2.5
-RELEASE_DRAIN_S = 1.0
-RELEASE_CAP_S = 4.5
+RELEASE_TAIL_S = 1.5
+RELEASE_DRAIN_S = 1.5
+RELEASE_CAP_S = 5.0
 
 
 class State(Enum):
@@ -126,13 +126,14 @@ class StreamingSTT:
     async def _drain_and_end(self, drain: float):
         started = time.monotonic()
         last_seen = self._last_partial_at
-        end_at = started + drain
+        tail_end = started + RELEASE_TAIL_S
+        quiet_at = started + drain
         deadline = started + RELEASE_CAP_S
-        while time.monotonic() < min(end_at, deadline):
+        while time.monotonic() < min(max(tail_end, quiet_at), deadline):
             await asyncio.sleep(0.1)
             if self._last_partial_at > last_seen:
                 last_seen = self._last_partial_at
-                end_at = self._last_partial_at + drain
+                quiet_at = self._last_partial_at + drain
         await self._end_session()
 
     def _begin_session(self):
