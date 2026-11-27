@@ -172,6 +172,13 @@ class StreamingSTT:
                 except asyncio.TimeoutError:
                     if self.state == State.DICTATING:
                         self._idle_counter += 1
+                        if (
+                            self._idle_counter == 1
+                            and self.activation == "ptt"
+                            and self._held
+                        ):
+                            await self.ws.send(json.dumps({"type": "start"}))
+                            log.info("Pause: server segment reset")
                         if self._idle_counter >= finalize_chunks:
                             in_grace = (
                                 self.activation != "ptt"

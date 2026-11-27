@@ -496,6 +496,21 @@ class TestPushToTalk(unittest.IsolatedAsyncioTestCase):
         await stt._handle_final("раз два")
         self.assertEqual(finals, ["раз"])
 
+    async def test_quiet_tick_resets_the_server_segment(self):
+        stt = make_stt(activation="ptt")
+        await stt.press()
+        await stt._handle_partial("привет")
+        stt.recv_timeout = 0.05
+        task = asyncio.create_task(stt.result_reader())
+        await asyncio.sleep(0.07)
+        self.assertEqual(stt.ws.sent, ['{"type": "start"}', '{"type": "start"}'])
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        self.assertEqual(stt.state, State.DICTATING)
+
     async def test_abort_types_the_phrase_in_progress(self):
         finals = []
         stt = make_stt(finals=finals, activation="ptt")
