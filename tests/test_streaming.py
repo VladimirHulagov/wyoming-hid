@@ -436,6 +436,8 @@ class TestPushToTalk(unittest.IsolatedAsyncioTestCase):
         await stt.release(drain=2)
         self.assertTrue(stt.accepts_audio)
         await asyncio.sleep(0.4)
+        self.assertTrue(stt.accepts_audio)
+        await asyncio.sleep(1.0)
         self.assertFalse(stt.accepts_audio)
         await stt.abort()
 
