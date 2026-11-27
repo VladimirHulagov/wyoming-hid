@@ -53,7 +53,7 @@ class StreamingSTT:
         self._on_state_change = on_state_change
         self._defer_overlay_hide = defer_overlay_hide
         self._idle_counter = 0
-        self.recv_timeout = 1.0 if activation == "ptt" else 1.5
+        self.recv_timeout = 1.5
         self._has_typed = False
         self._running = True
         self._recent_partials = []
@@ -164,7 +164,7 @@ class StreamingSTT:
         self._set_state(State.IDLE)
 
     async def result_reader(self, idle_timeout_chunks: int = 6):
-        finalize_chunks = 3 if self.activation == "ptt" else 1
+        finalize_chunks = 2 if self.activation == "ptt" else 1
         try:
             while self._running:
                 try:
@@ -183,9 +183,9 @@ class StreamingSTT:
                                 self._set_state(State.IDLE)
                                 self._dictated_texts.clear()
                             self._idle_counter = 0
-                    if self.state == State.DICTATING and self._held:
-                        await self.ws.send(json.dumps({"type": "start"}))
-                        log.debug("Quiet tick: server segment reset")
+                            if self._held:
+                                await self.ws.send(json.dumps({"type": "start"}))
+                                log.info("Pause: server segment reset")
                     continue
 
                 try:

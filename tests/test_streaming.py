@@ -399,14 +399,14 @@ class TestPushToTalk(unittest.IsolatedAsyncioTestCase):
         await self.wait_for_idle(stt)
         self.assertEqual(finals, ["привет"])
 
-    async def test_pause_finalize_needs_three_silent_ticks_while_held(self):
+    async def test_pause_finalize_needs_two_silent_ticks_while_held(self):
         finals = []
         stt = make_stt(finals=finals, activation="ptt")
         await stt.press()
         await stt._handle_partial("привет")
         stt.recv_timeout = 0.05
         task = asyncio.create_task(stt.result_reader())
-        await asyncio.sleep(0.12)
+        await asyncio.sleep(0.07)
         self.assertEqual(finals, [])
         await asyncio.sleep(0.07)
         self.assertEqual(finals, ["привет"])
@@ -505,11 +505,10 @@ class TestPushToTalk(unittest.IsolatedAsyncioTestCase):
         stt.recv_timeout = 0.05
         task = asyncio.create_task(stt.result_reader())
         await asyncio.sleep(0.07)
-        self.assertEqual(stt.ws.sent, ['{"type": "start"}', '{"type": "start"}'])
-        self.assertEqual(finals, [])
-        await asyncio.sleep(0.12)
+        self.assertEqual(stt.ws.sent, ['{"type": "start"}'])
+        await asyncio.sleep(0.07)
         self.assertEqual(finals, ["привет"])
-        self.assertGreaterEqual(len(stt.ws.sent), 4)
+        self.assertEqual(stt.ws.sent, ['{"type": "start"}', '{"type": "start"}'])
         self.assertEqual(stt.state, State.DICTATING)
         task.cancel()
         try:
