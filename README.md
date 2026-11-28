@@ -56,6 +56,9 @@ wake_phrase: "голосовой ввод"   # say this to start dictation
 stop_phrase: "стоп ввод"        # say this to stop dictation ("" to disable)
 idle_timeout: 15                 # auto-deactivate after N seconds of silence
 
+# Connection
+ping_interval: 30       # WebSocket keep-alive ping period (seconds)
+
 # Overlay
 overlay: true          # show floating overlay with partial results
 overlay_opacity: 0.8   # overlay transparency (0.0–1.0)

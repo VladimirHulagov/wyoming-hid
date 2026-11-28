@@ -22,6 +22,10 @@
   `Xlib` when `activation: ptt` (and checks the `yaml` module, not `pyyaml`).
 - Connection cleanup cancels the in-flight key task
   (`KeyDispatcher.cancel_key_task()`).
+- Idle-connection survival: WebSocket keep-alive pings (`ping_interval`,
+  30 s default), `result_reader` propagates connection errors, the audio pump
+  supervises the reader task so a dead connection reconnects with backoff
+  instead of silently losing every subsequent PTT press.
 
 ## Remaining
 
