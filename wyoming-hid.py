@@ -57,6 +57,9 @@ SEND_CHUNK_MS = 100
 SEND_SAMPLES = TARGET_RATE * SEND_CHUNK_MS // 1000
 SEND_BYTES = SEND_SAMPLES * SAMPLE_WIDTH
 
+PING_INTERVAL_S = 30.0
+PING_TIMEOUT_S = 20.0
+
 ACTIVATIONS = ("ptt", "voice")
 
 
@@ -217,6 +220,7 @@ async def run_streaming(
     activation: str = "voice",
     key_monitor=None,
     key_dispatcher=None,
+    ping_interval: float = PING_INTERVAL_S,
 ):
     extra_headers = {"Proxy-Authorization": auth_header} if auth_header else {}
 
@@ -243,7 +247,8 @@ async def run_streaming(
                 async with websockets.connect(
                     ws_url,
                     extra_headers=extra_headers,
-                    ping_interval=None,
+                    ping_interval=ping_interval,
+                    ping_timeout=PING_TIMEOUT_S,
                     max_size=None,
                     compression=None,
                 ) as ws:
@@ -397,6 +402,7 @@ def main():
     wake_phrase = "" if ptt else cfg.get("wake_phrase", "голосовой ввод")
     stop_phrase = "" if ptt else cfg.get("stop_phrase", "стоп ввод")
     idle_timeout = float(cfg.get("idle_timeout", 15))
+    ping_interval = float(cfg.get("ping_interval", PING_INTERVAL_S))
     use_overlay = not args.no_overlay and cfg.get("overlay", True)
     overlay_opacity = float(cfg.get("overlay_opacity", 0.85))
     overlay_font_size = int(cfg.get("overlay_font_size", 18))
@@ -451,6 +457,7 @@ def main():
             activation=activation,
             key_monitor=key_monitor,
             key_dispatcher=key_dispatcher,
+            ping_interval=ping_interval,
         ))
     except KeyboardInterrupt:
         pass

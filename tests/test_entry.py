@@ -375,7 +375,10 @@ class FakeWSContext:
 
 
 class FakeConnect:
+    last_kwargs = None
+
     def __call__(self, url, **kwargs):
+        FakeConnect.last_kwargs = kwargs
         return FakeWSContext()
 
 
@@ -480,6 +483,16 @@ class TestRunStreaming(unittest.IsolatedAsyncioTestCase):
             finally:
                 await self.stop(task)
         self.assertEqual(events, [("close",)])
+
+    async def test_connect_enables_keepalive_pings(self):
+        module = load_entry_module()
+        with restored_signals(), fake_entry_io(module):
+            task, stt = await self.start(module)
+            try:
+                self.assertEqual(FakeConnect.last_kwargs["ping_interval"], module.PING_INTERVAL_S)
+                self.assertEqual(FakeConnect.last_kwargs["ping_timeout"], module.PING_TIMEOUT_S)
+            finally:
+                await self.stop(task)
 
     async def test_audio_is_sent_only_while_accepted(self):
         module = load_entry_module()
@@ -677,6 +690,12 @@ class TestMain(unittest.TestCase):
         self.assertEqual(seen["exit_code"], 1)
         self.assertNotIn("activation", seen)
         self.assertIn("python-xlib is not installed", logs.output[0])
+
+    def test_ping_interval_comes_from_config(self):
+        module, seen, logs = self.run_main("url: ws://x/stt\noverlay: false\nping_interval: 5\n")
+        self.assertEqual(seen["ping_interval"], 5.0)
+        module, seen, logs = self.run_main("url: ws://x/stt\noverlay: false\n")
+        self.assertEqual(seen["ping_interval"], module.PING_INTERVAL_S)
 
     def test_unknown_activation_exits_with_an_error(self):
         module, seen, logs = self.run_main(
