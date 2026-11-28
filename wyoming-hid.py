@@ -321,6 +321,9 @@ async def run_streaming(
 
                     try:
                         while not shutting_down:
+                            if result_task.done():
+                                result_task.result()
+                                raise ConnectionError("result reader exited")
                             try:
                                 chunk = await asyncio.wait_for(audio_queue.get(), timeout=1.0)
                             except asyncio.TimeoutError:
@@ -342,6 +345,8 @@ async def run_streaming(
                         try:
                             await result_task
                         except asyncio.CancelledError:
+                            pass
+                        except (websockets.WebSocketException, ConnectionError, OSError):
                             pass
                         if key_dispatcher is not None:
                             key_dispatcher.stt = None

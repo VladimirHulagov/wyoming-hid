@@ -385,6 +385,7 @@ class FakeConnect:
 class FakeStreamingSTT:
     instances = []
     default_accepts = True
+    reader_exception = None
 
     def __init__(
         self, ws, wake_phrase, stop_phrase, on_partial, on_final, on_state_change,
@@ -420,6 +421,8 @@ class FakeStreamingSTT:
             self.on_state_change(State.DICTATING, State.IDLE)
 
     async def result_reader(self, idle_timeout_chunks=6):
+        if FakeStreamingSTT.reader_exception is not None:
+            raise FakeStreamingSTT.reader_exception
         await asyncio.sleep(3600)
 
     async def send_audio(self, data):
@@ -580,6 +583,34 @@ class TestRunStreaming(unittest.IsolatedAsyncioTestCase):
             finally:
                 await self.stop(task)
         self.assertEqual(stt.aborts, 1)
+
+    async def test_reader_death_while_idle_reconnects(self):
+        module = load_entry_module()
+        dispatcher = module.KeyDispatcher()
+        with restored_signals(), fake_entry_io(module):
+            FakeStreamingSTT.reader_exception = websockets.ConnectionClosed(None, None)
+            task, stt = await self.start(
+                module,
+                activation="ptt",
+                key_monitor=SimpleNamespace(pressed=False),
+                key_dispatcher=dispatcher,
+            )
+            try:
+                for _ in range(500):
+                    if len(FakeStreamingSTT.instances) >= 2:
+                        FakeStreamingSTT.reader_exception = None
+                        break
+                    await asyncio.sleep(0.01)
+                self.assertGreaterEqual(len(FakeStreamingSTT.instances), 2)
+                for _ in range(500):
+                    if dispatcher.stt is not None and dispatcher.stt is not stt:
+                        break
+                    await asyncio.sleep(0.01)
+                self.assertIsNot(dispatcher.stt, stt)
+                self.assertEqual(stt.aborts, 1)
+            finally:
+                FakeStreamingSTT.reader_exception = None
+                await self.stop(task)
 
     async def test_shutdown_while_held_opens_the_gate(self):
         module = load_entry_module()
