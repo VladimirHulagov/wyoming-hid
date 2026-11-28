@@ -8,6 +8,8 @@ import time
 from enum import Enum, auto
 from typing import Optional
 
+from websockets.exceptions import ConnectionClosed
+
 log = logging.getLogger("wyoming-hid")
 
 RELEASE_TAIL_S = 1.5
@@ -207,6 +209,8 @@ class StreamingSTT:
 
         except asyncio.CancelledError:
             pass
+        except (ConnectionClosed, ConnectionError, OSError):
+            raise
         except Exception as e:
             log.error("result_reader error: %s", e)
 

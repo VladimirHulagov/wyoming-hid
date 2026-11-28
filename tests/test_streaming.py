@@ -3,6 +3,8 @@ import time
 import unittest
 from unittest.mock import patch
 
+import websockets
+
 from streaming import State, StreamingSTT
 
 
@@ -246,6 +248,22 @@ class TestVoiceMode(unittest.IsolatedAsyncioTestCase):
         await run_idle_ticks(stt)
         self.assertEqual(finals, ["привет"])
         self.assertEqual(stt.state, State.IDLE)
+
+
+class TestResultReader(unittest.IsolatedAsyncioTestCase):
+    async def test_connection_closed_propagates_from_result_reader(self):
+        stt = make_stt()
+
+        class ClosingWS:
+            async def send(self, data):
+                pass
+
+            async def recv(self):
+                raise websockets.ConnectionClosed(None, None)
+
+        stt.ws = ClosingWS()
+        with self.assertRaises(websockets.ConnectionClosed):
+            await stt.result_reader()
 
 
 class TestPushToTalk(unittest.IsolatedAsyncioTestCase):
