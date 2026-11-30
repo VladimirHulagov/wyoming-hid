@@ -50,6 +50,7 @@ method: xdotool    # xdotool | ydotool
 # Activation
 activation: voice     # ptt: hold ptt_key to dictate | voice: say wake_phrase
 ptt_key: Alt_R        # ptt only: the X keysym to hold
+mute_audio: true      # mute system audio while dictating
 
 # Voice activation (activation: voice)
 wake_phrase: "голосовой ввод"   # say this to start dictation
@@ -72,6 +73,7 @@ With `activation: ptt` hold `ptt_key` (the right Alt by default), speak, and rel
 - X11 and `python-xlib`. The key is polled, not grabbed, so it keeps working in other applications.
 - `ptt_key` is an X keysym name known to python-xlib (`Alt_R`, `Super_R`, `Menu`, ...); unknown names are reported at startup.
 - The microphone stays open for 1.5 s after the release so the server can finalize the stream.
+- With `mute_audio: true` (default) system audio is muted while dictating and restored after the session ends; if audio was already muted, it stays muted.
 
 ## LLM Formatting
 

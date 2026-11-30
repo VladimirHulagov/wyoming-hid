@@ -7,6 +7,7 @@ method: xdotool    # xdotool | ydotool
 # Activation
 activation: voice             # ptt: hold ptt_key to dictate | voice: say wake_phrase
 ptt_key: Alt_R                # ptt only: the X keysym to hold
+mute_audio: true              # mute system audio while dictating
 
 # Voice activation (activation: voice)
 wake_phrase: "голосовой ввод"   # say this to start dictation

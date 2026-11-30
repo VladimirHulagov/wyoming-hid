@@ -26,6 +26,9 @@
   30 s default), `result_reader` propagates connection errors, the audio pump
   supervises the reader task so a dead connection reconnects with backoff
   instead of silently losing every subsequent PTT press.
+- Dictation silence: system audio (music, notifications) is muted via
+  `pactl` while a session is active (`mute_audio`, on by default) and the
+  previous mute state is restored afterwards.
 
 ## Remaining
 
