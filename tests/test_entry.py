@@ -750,6 +750,24 @@ class TestRunStreaming(unittest.IsolatedAsyncioTestCase):
                 await self.stop(task)
             module.set_sink_mute_mock.assert_called_once_with(False)
 
+    async def test_connection_loss_while_dictating_restores_audio(self):
+        module = load_entry_module()
+        typing = module.Typist("xdotool", None)
+        with restored_signals(), fake_entry_io(module):
+            task, stt = await self.start(module, typing=typing)
+            try:
+                stt.on_state_change(State.IDLE, State.DICTATING)
+                module.set_sink_mute_mock.assert_called_once_with(True)
+                module.set_sink_mute_mock.reset_mock()
+                stt.fail_next_send = True
+                for _ in range(300):
+                    if module.set_sink_mute_mock.call_count:
+                        break
+                    await asyncio.sleep(0.01)
+                module.set_sink_mute_mock.assert_called_once_with(False)
+            finally:
+                await self.stop(task)
+
 
 class TestMain(unittest.TestCase):
     def run_main(self, text, extra_patches=(), expect_exit=False):

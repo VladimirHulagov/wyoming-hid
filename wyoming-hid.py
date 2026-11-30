@@ -173,7 +173,7 @@ class Typist:
         elif new_state == State.IDLE:
             self.listening = False
             self.live_partial = False
-            self._restore_audio()
+            self.restore_audio()
         if self.overlay and new_state == State.DICTATING:
             self.overlay.show(self.LISTENING_MARK)
         if new_state == State.IDLE:
@@ -189,7 +189,7 @@ class Typist:
         set_sink_mute(True)
         self._muted_by_dictation = True
 
-    def _restore_audio(self):
+    def restore_audio(self):
         if not self._muted_by_dictation:
             return
         self._muted_by_dictation = False
@@ -401,6 +401,8 @@ async def run_streaming(
                             key_dispatcher.stt = None
                             key_dispatcher.cancel_key_task()
                             await stt.abort()
+                        else:
+                            typing.restore_audio()
                         stream.stop_stream()
                         stream.close()
                         mic_stop.set()
