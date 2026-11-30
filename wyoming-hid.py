@@ -460,6 +460,7 @@ def main():
     idle_timeout = float(cfg.get("idle_timeout", 15))
     ping_interval = float(cfg.get("ping_interval", PING_INTERVAL_S))
     use_overlay = not args.no_overlay and cfg.get("overlay", True)
+    mute_audio = bool(cfg.get("mute_audio", True))
     overlay_opacity = float(cfg.get("overlay_opacity", 0.85))
     overlay_font_size = int(cfg.get("overlay_font_size", 18))
 
@@ -491,7 +492,7 @@ def main():
             log.warning("Overlay failed, falling back to console: %s", e)
             overlay = None
 
-    typing = Typist(typing_method, overlay, gate_while_listening=ptt)
+    typing = Typist(typing_method, overlay, gate_while_listening=ptt, mute_audio=mute_audio)
     formatter = None
     try:
         formatter = build_formatter(cfg.get("llm"), typing)

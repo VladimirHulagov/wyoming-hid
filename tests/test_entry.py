@@ -850,6 +850,12 @@ class TestMain(unittest.TestCase):
         module, seen, logs = self.run_main("url: ws://x/stt\noverlay: false\n")
         self.assertEqual(seen["ping_interval"], module.PING_INTERVAL_S)
 
+    def test_mute_audio_comes_from_config(self):
+        module, seen, logs = self.run_main("url: ws://x/stt\noverlay: false\nmute_audio: false\n")
+        self.assertFalse(seen["args"][2].mute_audio)
+        module, seen, logs = self.run_main("url: ws://x/stt\noverlay: false\n")
+        self.assertTrue(seen["args"][2].mute_audio)
+
     def test_unknown_activation_exits_with_an_error(self):
         module, seen, logs = self.run_main(
             "url: ws://x/stt\noverlay: false\nactivation: speech\n", expect_exit=True
