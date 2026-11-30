@@ -155,9 +155,10 @@ class TestTypist(unittest.IsolatedAsyncioTestCase):
         overlay = FakeOverlay()
         typing = module.Typist("xdotool", overlay)
         typing.formatter = FakeFormatter([])
-        typing.on_state_change(module.State.IDLE, module.State.DICTATING)
-        typing.on_partial("🎤 ...")
-        typing.on_state_change(module.State.DICTATING, module.State.IDLE)
+        with fake_sinks(module):
+            typing.on_state_change(module.State.IDLE, module.State.DICTATING)
+            typing.on_partial("🎤 ...")
+            typing.on_state_change(module.State.DICTATING, module.State.IDLE)
         self.assertEqual(overlay.calls, [("show", "🎤 ..."), ("update", "🎤 ..."), ("show", "🎤 ..."), ("hide",)])
 
     async def test_listening_session_keeps_overlay_on_old_result(self):
@@ -166,7 +167,8 @@ class TestTypist(unittest.IsolatedAsyncioTestCase):
         typing = module.Typist("xdotool", overlay)
         typing.formatter = FakeFormatter([])
         typing.formatter.pending.append("старая фраза")
-        typing.on_state_change(module.State.IDLE, module.State.DICTATING)
+        with fake_sinks(module):
+            typing.on_state_change(module.State.IDLE, module.State.DICTATING)
         self.assertEqual(overlay.calls, [("show", "🎤 ...")])
         typing.formatter.pending.clear()
         with patch.object(module.subprocess, "run"):
@@ -185,7 +187,7 @@ class TestTypistGate(unittest.IsolatedAsyncioTestCase):
 
     async def test_raw_text_is_typed_after_idle_in_order(self):
         module, overlay, typing = self.make(True)
-        with patch.object(module.subprocess, "run") as run:
+        with fake_sinks(module), patch.object(module.subprocess, "run") as run:
             typing.on_state_change(module.State.IDLE, module.State.DICTATING)
             typing.on_final("привет")
             typing.on_final(" как дела")
@@ -199,7 +201,7 @@ class TestTypistGate(unittest.IsolatedAsyncioTestCase):
 
     async def test_raw_text_is_typed_at_once_without_the_gate(self):
         module, overlay, typing = self.make(False)
-        with patch.object(module.subprocess, "run") as run:
+        with fake_sinks(module), patch.object(module.subprocess, "run") as run:
             typing.on_state_change(module.State.IDLE, module.State.DICTATING)
             typing.on_final("привет")
         self.assertEqual(len(self.typed(run)), 1)
@@ -207,7 +209,7 @@ class TestTypistGate(unittest.IsolatedAsyncioTestCase):
     async def test_formatted_text_waits_for_idle(self):
         module, overlay, typing = self.make(True)
         worker = threading.Thread(target=lambda: typing("Привет."))
-        with patch.object(module.subprocess, "run") as run:
+        with fake_sinks(module), patch.object(module.subprocess, "run") as run:
             typing.on_state_change(module.State.IDLE, module.State.DICTATING)
             worker.start()
             await asyncio.sleep(0.05)
@@ -219,7 +221,7 @@ class TestTypistGate(unittest.IsolatedAsyncioTestCase):
 
     async def test_open_gate_types_deferred_text(self):
         module, overlay, typing = self.make(True)
-        with patch.object(module.subprocess, "run") as run:
+        with fake_sinks(module), patch.object(module.subprocess, "run") as run:
             typing.on_state_change(module.State.IDLE, module.State.DICTATING)
             typing.on_final("привет")
             typing.open_gate()
@@ -227,7 +229,7 @@ class TestTypistGate(unittest.IsolatedAsyncioTestCase):
 
     async def test_gate_closes_again_on_the_next_hold(self):
         module, overlay, typing = self.make(True)
-        with patch.object(module.subprocess, "run") as run:
+        with fake_sinks(module), patch.object(module.subprocess, "run") as run:
             typing.on_state_change(module.State.IDLE, module.State.DICTATING)
             typing.on_final("первая")
             typing.on_state_change(module.State.DICTATING, module.State.IDLE)
@@ -237,6 +239,74 @@ class TestTypistGate(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(self.typed(run)), 1)
             typing.on_state_change(module.State.DICTATING, module.State.IDLE)
         self.assertEqual(len(self.typed(run)), 2)
+
+
+class TestDictationMute(unittest.IsolatedAsyncioTestCase):
+    async def test_dictating_mutes_and_idle_restores(self):
+        module = load_entry_module()
+        calls = []
+
+        def fake_run(cmd, **kwargs):
+            calls.append(list(cmd))
+            return SimpleNamespace(returncode=0, stdout="Mute: no\n")
+
+        typing = module.Typist("xdotool", None)
+        with patch.object(module.subprocess, "run", side_effect=fake_run):
+            typing.on_state_change(module.State.IDLE, module.State.DICTATING)
+            self.assertEqual(
+                calls,
+                [
+                    ["pactl", "get-sink-mute", "@DEFAULT_SINK@"],
+                    ["pactl", "set-sink-mute", "@DEFAULT_SINK@", "1"],
+                ],
+            )
+            calls.clear()
+            typing.on_state_change(module.State.DICTATING, module.State.IDLE)
+            self.assertEqual(calls, [["pactl", "set-sink-mute", "@DEFAULT_SINK@", "0"]])
+
+    async def test_already_muted_sink_is_left_alone(self):
+        module = load_entry_module()
+        calls = []
+
+        def fake_run(cmd, **kwargs):
+            calls.append(list(cmd))
+            return SimpleNamespace(returncode=0, stdout="Mute: yes\n")
+
+        typing = module.Typist("xdotool", None)
+        with patch.object(module.subprocess, "run", side_effect=fake_run):
+            typing.on_state_change(module.State.IDLE, module.State.DICTATING)
+            self.assertEqual(calls, [["pactl", "get-sink-mute", "@DEFAULT_SINK@"]])
+            calls.clear()
+            typing.on_state_change(module.State.DICTATING, module.State.IDLE)
+            self.assertEqual(calls, [])
+
+    async def test_mute_disabled_skips_pactl(self):
+        module = load_entry_module()
+        calls = []
+
+        def fake_run(cmd, **kwargs):
+            calls.append(list(cmd))
+            return SimpleNamespace(returncode=0, stdout="Mute: no\n")
+
+        typing = module.Typist("xdotool", None, mute_audio=False)
+        with patch.object(module.subprocess, "run", side_effect=fake_run):
+            typing.on_state_change(module.State.IDLE, module.State.DICTATING)
+            typing.on_state_change(module.State.DICTATING, module.State.IDLE)
+        self.assertEqual(calls, [])
+
+    async def test_pactl_failure_skips_muting(self):
+        module = load_entry_module()
+        calls = []
+
+        def fake_run(cmd, **kwargs):
+            calls.append(list(cmd))
+            raise FileNotFoundError("pactl")
+
+        typing = module.Typist("xdotool", None)
+        with patch.object(module.subprocess, "run", side_effect=fake_run):
+            typing.on_state_change(module.State.IDLE, module.State.DICTATING)
+            typing.on_state_change(module.State.DICTATING, module.State.IDLE)
+        self.assertEqual(calls, [["pactl", "get-sink-mute", "@DEFAULT_SINK@"]])
 
 
 class TestKeyDispatcher(unittest.IsolatedAsyncioTestCase):
@@ -437,7 +507,18 @@ def fake_entry_io(module):
     fake_pyaudio = SimpleNamespace(PyAudio=FakePyAudio, paInt16=8)
     with patch.object(module, "StreamingSTT", FakeStreamingSTT), patch.object(
         module, "pyaudio", fake_pyaudio
-    ), patch.object(module.websockets, "connect", FakeConnect()):
+    ), patch.object(module.websockets, "connect", FakeConnect()), patch.object(
+        module, "sink_muted", lambda: False
+    ), patch.object(module, "set_sink_mute") as mute_mock:
+        module.set_sink_mute_mock = mute_mock
+        yield
+
+
+@contextlib.contextmanager
+def fake_sinks(module):
+    with patch.object(module, "sink_muted", lambda: False), patch.object(
+        module, "set_sink_mute"
+    ):
         yield
 
 
@@ -645,6 +726,29 @@ class TestRunStreaming(unittest.IsolatedAsyncioTestCase):
                 worker.join(2)
         self.assertEqual(events, [("reset",), ("close",)])
         self.assertEqual(stt.aborts, 1)
+
+    async def test_shutdown_while_held_restores_audio(self):
+        module = load_entry_module()
+        typing = module.Typist("xdotool", None)
+        with restored_signals(), fake_entry_io(module):
+            task, stt = await self.start(
+                module,
+                typing=typing,
+                activation="ptt",
+                key_monitor=SimpleNamespace(pressed=True),
+                key_dispatcher=module.KeyDispatcher(),
+            )
+            try:
+                for _ in range(300):
+                    if stt.presses == 1:
+                        break
+                    await asyncio.sleep(0.01)
+                self.assertEqual(stt.presses, 1)
+                module.set_sink_mute_mock.assert_called_once_with(True)
+                module.set_sink_mute_mock.reset_mock()
+            finally:
+                await self.stop(task)
+            module.set_sink_mute_mock.assert_called_once_with(False)
 
 
 class TestMain(unittest.TestCase):

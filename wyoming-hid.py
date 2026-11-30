@@ -95,13 +95,46 @@ def type_text(text: str, method: str = "xdotool"):
         log.error("Typing failed: %s", e)
 
 
+def sink_muted() -> bool | None:
+    try:
+        result = subprocess.run(
+            ["pactl", "get-sink-mute", "@DEFAULT_SINK@"],
+            capture_output=True,
+            text=True,
+            timeout=2,
+        )
+    except Exception as e:
+        log.warning("pactl get-sink-mute failed: %s", e)
+        return None
+    if result.returncode != 0:
+        log.warning("pactl get-sink-mute failed: %s", result.stderr.strip())
+        return None
+    return "yes" in result.stdout
+
+
+def set_sink_mute(muted: bool) -> None:
+    try:
+        subprocess.run(
+            ["pactl", "set-sink-mute", "@DEFAULT_SINK@", "1" if muted else "0"],
+            check=True,
+            timeout=2,
+        )
+    except Exception as e:
+        log.warning("pactl set-sink-mute failed: %s", e)
+
+
 class Typist:
     LISTENING_MARK = "🎤 ..."
 
-    def __init__(self, method: str, overlay, gate_while_listening: bool = False):
+    def __init__(
+        self, method: str, overlay, gate_while_listening: bool = False,
+        mute_audio: bool = True,
+    ):
         self.method = method
         self.overlay = overlay
         self.gate_while_listening = gate_while_listening
+        self.mute_audio = mute_audio
+        self._muted_by_dictation = False
         self.formatter = None
         self.live_partial = False
         self.listening = False
@@ -136,15 +169,31 @@ class Typist:
             self.listening = True
             if self.gate_while_listening:
                 self._gate.clear()
+            self._mute_for_dictation()
         elif new_state == State.IDLE:
             self.listening = False
             self.live_partial = False
+            self._restore_audio()
         if self.overlay and new_state == State.DICTATING:
             self.overlay.show(self.LISTENING_MARK)
         if new_state == State.IDLE:
             self.open_gate()
         if self.formatter and new_state == State.DICTATING:
             self.formatter.reset()
+
+    def _mute_for_dictation(self):
+        if not self.mute_audio or self._muted_by_dictation:
+            return
+        if sink_muted() is not False:
+            return
+        set_sink_mute(True)
+        self._muted_by_dictation = True
+
+    def _restore_audio(self):
+        if not self._muted_by_dictation:
+            return
+        self._muted_by_dictation = False
+        set_sink_mute(False)
 
     def open_gate(self):
         self._gate.set()
