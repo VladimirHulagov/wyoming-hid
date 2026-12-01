@@ -459,16 +459,18 @@ class FakeStreamingSTT:
 
     def __init__(
         self, ws, wake_phrase, stop_phrase, on_partial, on_final, on_state_change,
-        defer_overlay_hide=False, activation="voice",
+        on_release=None, defer_overlay_hide=False, activation="voice",
     ):
         self.activation = activation
         self.wake_phrase = wake_phrase
         self.stop_phrase = stop_phrase
         self.defer = defer_overlay_hide
+        self.on_release = on_release
         self.accepts_audio = FakeStreamingSTT.default_accepts
         self.starts = 0
         self.presses = 0
         self.aborts = 0
+        self.released = 0
         self.sent = []
         self.on_final = on_final
         self.on_state_change = on_state_change
@@ -483,6 +485,11 @@ class FakeStreamingSTT:
         self.presses += 1
         self.open = True
         self.on_state_change(State.IDLE, State.DICTATING)
+
+    async def release(self, drain=1.5):
+        self.released += 1
+        if self.on_release:
+            self.on_release()
 
     async def abort(self):
         self.aborts += 1
@@ -726,6 +733,37 @@ class TestRunStreaming(unittest.IsolatedAsyncioTestCase):
                 worker.join(2)
         self.assertEqual(events, [("reset",), ("close",)])
         self.assertEqual(stt.aborts, 1)
+
+    async def test_key_release_unmutes_immediately(self):
+        module = load_entry_module()
+        typing = module.Typist("xdotool", None)
+        dispatcher = module.KeyDispatcher()
+        with restored_signals(), fake_entry_io(module):
+            task, stt = await self.start(
+                module,
+                typing=typing,
+                activation="ptt",
+                key_monitor=SimpleNamespace(pressed=False),
+                key_dispatcher=dispatcher,
+            )
+            try:
+                dispatcher.on_change(True)
+                for _ in range(300):
+                    if stt.presses == 1:
+                        break
+                    await asyncio.sleep(0.01)
+                self.assertEqual(stt.presses, 1)
+                module.set_sink_mute_mock.assert_called_once_with(True)
+                module.set_sink_mute_mock.reset_mock()
+                dispatcher.on_change(False)
+                for _ in range(300):
+                    if module.set_sink_mute_mock.call_count:
+                        break
+                    await asyncio.sleep(0.01)
+                module.set_sink_mute_mock.assert_called_once_with(False)
+                self.assertEqual(stt.released, 1)
+            finally:
+                await self.stop(task)
 
     async def test_shutdown_while_held_restores_audio(self):
         module = load_entry_module()

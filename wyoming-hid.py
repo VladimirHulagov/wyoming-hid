@@ -327,6 +327,7 @@ async def run_streaming(
                         on_partial=typing.on_partial,
                         on_final=typing.on_final,
                         on_state_change=typing.on_state_change,
+                        on_release=typing.restore_audio,
                         defer_overlay_hide=typing.formatter is not None,
                         activation=activation,
                     )
