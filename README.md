@@ -73,7 +73,7 @@ With `activation: ptt` hold `ptt_key` (the right Alt by default), speak, and rel
 - X11 and `python-xlib`. The key is polled, not grabbed, so it keeps working in other applications.
 - `ptt_key` is an X keysym name known to python-xlib (`Alt_R`, `Super_R`, `Menu`, ...); unknown names are reported at startup.
 - The microphone stays open for 1.5 s after the release so the server can finalize the stream.
-- With `mute_audio: true` (default) system audio is muted while dictating and restored after the session ends; if audio was already muted, it stays muted.
+- With `mute_audio: true` (default) system audio is muted while you hold the key and restored the moment you release it (voice mode: when the session ends); if audio was already muted, it stays muted.
 
 ## LLM Formatting
 

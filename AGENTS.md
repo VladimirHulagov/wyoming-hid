@@ -7,16 +7,19 @@ Two activation modes: push-to-talk (hold `ptt_key`, default right Alt) and voice
 
 ## Files
 
-- `wyoming-hid.py` — entry point: config, overlay, `Typist` (typing + gate),
-  `KeyDispatcher` (key events → event loop), `run_streaming` (connection,
-  audio pump, cleanup). `Typist.__call__` types; while a ptt session is open the
-  gate defers typing until IDLE so xdotool never runs with the key held.
+- `wyoming-hid.py` — entry point: config, overlay, `Typist` (typing + gate +
+  sink muting), `KeyDispatcher` (key events → event loop), `run_streaming`
+  (connection, audio pump, cleanup). `Typist.__call__` types; while a ptt
+  session is open the gate defers typing until IDLE so xdotool never runs with
+  the key held.
 - `streaming.py` — `StreamingSTT`, the protocol state machine (IDLE/DICTATING),
   `activation="voice" | "ptt"`. ptt API: `press()`, `release(drain=…)`,
   `abort()`, `accepts_audio`. Accumulates server chunk-deltas into
   `_accumulated`; pause-finalize after 2 silent ticks (3 s) while held, with a
-  server segment reset (`start`); on release sends `{"type": "stop"}` after the
-  audio tail and types the server `transcript` (fallback: accumulated text).
+  server segment reset (`start`); mic audio stops at the release (`release()`
+  fires `on_release` first), then after the tail delay it sends
+  `{"type": "stop"}` and types the server `transcript` (fallback: accumulated
+  text).
 - `hotkey.py` — `KeyMonitor`: polls one X keysym via `XQueryKeymap` (no grab),
   callbacks from its daemon thread; Xlib imported lazily.
 - `overlay.py` — GTK3 floating partials window (daemon thread + `GLib.idle_add`).

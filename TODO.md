@@ -27,8 +27,10 @@
   supervises the reader task so a dead connection reconnects with backoff
   instead of silently losing every subsequent PTT press.
 - Dictation silence: system audio (music, notifications) is muted via
-  `pactl` while a session is active (`mute_audio`, on by default) and the
-  previous mute state is restored afterwards.
+  `pactl` while dictating (`mute_audio`, on by default) and restored the
+  moment the ptt key is released (voice mode: when the session ends).
+- Mic audio stops at the ptt release (no tail audio), so the unmuted music
+  cannot leak into the final transcript; drain/stop timing is unchanged.
 
 ## Remaining
 
