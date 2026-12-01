@@ -41,6 +41,7 @@ class StreamingSTT:
         on_partial=None,
         on_final=None,
         on_state_change=None,
+        on_release=None,
         defer_overlay_hide: bool = False,
         activation: str = "voice",
     ):
@@ -53,6 +54,7 @@ class StreamingSTT:
         self._on_partial = on_partial
         self._on_final = on_final
         self._on_state_change = on_state_change
+        self._on_release = on_release
         self._defer_overlay_hide = defer_overlay_hide
         self._idle_counter = 0
         self.recv_timeout = 1.5
@@ -68,16 +70,12 @@ class StreamingSTT:
         self._dictated_texts = set()
         self._wake_time = 0
         self._held = False
-        self._tail_until = 0
         self._last_partial_at = 0
         self._release_task: Optional[asyncio.Task] = None
 
     @property
     def accepts_audio(self) -> bool:
-        return self.activation != "ptt" or (
-            self.state == State.DICTATING
-            and (self._held or time.monotonic() < self._tail_until)
-        )
+        return self.activation != "ptt" or (self.state == State.DICTATING and self._held)
 
     @staticmethod
     def _normalize(text: str) -> str:
@@ -109,11 +107,12 @@ class StreamingSTT:
         self._begin_session()
 
     async def release(self, drain: float = RELEASE_DRAIN_S):
+        if self._on_release:
+            self._on_release()
         self._cancel_release()
         if self.state != State.DICTATING:
             return
         self._held = False
-        self._tail_until = time.monotonic() + RELEASE_TAIL_S
         self._last_partial_at = time.monotonic()
         self._release_task = asyncio.create_task(self._drain_and_end(drain))
         self._release_task.add_done_callback(log_task_exception)

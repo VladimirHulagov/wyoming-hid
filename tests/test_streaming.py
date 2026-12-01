@@ -288,7 +288,7 @@ class TestPushToTalk(unittest.IsolatedAsyncioTestCase):
         await stt.press()
         await stt._handle_partial("привет")
         await stt.release(drain=0.05)
-        self.assertTrue(stt.accepts_audio)
+        self.assertFalse(stt.accepts_audio)
         self.assertEqual(finals, [])
         self.assertEqual(stt.state, State.DICTATING)
         await self.wait_for_idle(stt)
@@ -449,14 +449,16 @@ class TestPushToTalk(unittest.IsolatedAsyncioTestCase):
         await self.wait_for_idle(stt)
         self.assertEqual(finals, ["раз два три четыре"])
 
-    async def test_audio_keeps_flowing_briefly_after_release(self):
+    async def test_release_fires_the_callback_and_stops_audio_at_once(self):
+        released = []
         stt = make_stt(activation="ptt")
+        stt._on_release = lambda: released.append(True)
         await stt.press()
+        self.assertTrue(stt.accepts_audio)
         await stt.release(drain=4)
-        self.assertTrue(stt.accepts_audio)
+        self.assertEqual(released, [True])
+        self.assertFalse(stt.accepts_audio)
         await asyncio.sleep(0.4)
-        self.assertTrue(stt.accepts_audio)
-        await asyncio.sleep(2.8)
         self.assertFalse(stt.accepts_audio)
         await stt.abort()
 
