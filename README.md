@@ -51,8 +51,8 @@ method: xdotool    # xdotool | ydotool
 activation: voice     # ptt: hold ptt_key to dictate | voice: say wake_phrase
 ptt_key: Alt_R        # ptt only: the X keysym to hold
 mute_audio: true      # mute system audio while dictating
-output: buffer         # buffer: text goes to the tray buffer | type: typed at the cursor
-llm_timing: immediate  # immediate: format each utterance | manual: format on request from the tray
+output: buffer        # buffer: text goes to the tray buffer | type: typed at the cursor
+llm_timing: immediate # immediate: format each utterance | manual: raw text, format from the tray menu
 
 # Voice activation (activation: voice)
 wake_phrase: "голосовой ввод"   # say this to start dictation
