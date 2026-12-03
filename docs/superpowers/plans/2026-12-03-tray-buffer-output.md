@@ -311,7 +311,7 @@ class TrayController:
 - [ ] **Step 4: Run the tests, verify everything passes**
 
 Run: `python3 -m pytest tests/test_entry.py -q`
-Expected: all pass (178 + 10 new = 188).
+Expected: all pass (178 + 9 new = 187).
 
 - [ ] **Step 5: Commit**
 
@@ -463,7 +463,7 @@ Change `Typist.__call__` to:
 - [ ] **Step 4: Run the tests, verify everything passes**
 
 Run: `python3 -m pytest tests/test_entry.py -q`
-Expected: all pass (188 + 4 = 192).
+Expected: all pass (187 + 4 = 191).
 
 - [ ] **Step 5: Commit**
 
@@ -633,7 +633,7 @@ Extend the `asyncio.run(run_streaming(...))` call with `loop_holder=loop_holder,
 - [ ] **Step 4: Run the tests, verify everything passes**
 
 Run: `python3 -m pytest tests/ -q`
-Expected: all pass (192 + 4 = 196).
+Expected: all pass (191 + 4 = 195).
 
 - [ ] **Step 5: Commit**
 
@@ -913,7 +913,7 @@ and right before `Gtk.main()` at the end of `_run_gtk` insert:
 - [ ] **Step 4: Run the tests, verify everything passes**
 
 Run: `python3 -m pytest tests/ -q`
-Expected: all pass (196 + 5 = 201).
+Expected: all pass (195 + 5 = 200).
 
 - [ ] **Step 5: Commit**
 
