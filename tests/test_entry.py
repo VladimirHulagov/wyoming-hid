@@ -1,6 +1,7 @@
 import asyncio
 import contextlib
 import importlib.util
+import logging
 import signal
 import sys
 import tempfile
@@ -79,6 +80,23 @@ class FakeOverlay:
 
     def hide(self):
         self.calls.append(("hide",))
+
+
+class FakeGTKOverlay:
+    started = {}
+
+    def __init__(self, **kwargs):
+        pass
+
+    def start(self, on_ready=None):
+        FakeGTKOverlay.started["on_ready"] = on_ready
+        if on_ready:
+            try:
+                on_ready()
+            except Exception:
+                logging.getLogger("wyoming-hid").exception(
+                    "Tray indicator failed to build"
+                )
 
 
 class TestTypist(unittest.IsolatedAsyncioTestCase):
@@ -361,6 +379,25 @@ class TestPhraseBuffer(unittest.TestCase):
         self.assertFalse(buf.has_unformatted())
 
 
+class FakeItem:
+    def __init__(self, active=False):
+        self.calls = []
+        self._active = active
+
+    def set_label(self, value):
+        self.calls.append(("label", value))
+
+    def set_sensitive(self, value):
+        self.calls.append(("sensitive", value))
+
+    def set_active(self, value):
+        self.calls.append(("active", value))
+        self._active = value
+
+    def get_active(self):
+        return self._active
+
+
 class TestTrayController(unittest.TestCase):
     def test_toggles_call_back_and_are_reflected(self):
         seen = []
@@ -466,6 +503,78 @@ class TestTrayController(unittest.TestCase):
         state = controller.menu_state()
         self.assertTrue(state["type_mode"])
         self.assertFalse(state["llm_immediate"])
+
+
+class TestTrayIndicator(unittest.TestCase):
+    def make_indicator(self, controller, items):
+        indicator = tray.TrayIndicator(controller)
+        indicator._items = items
+        return indicator
+
+    def test_refresh_updates_labels_and_sensitivity(self):
+        controller = tray.TrayController(has_formatter=True)
+        controller.append("раз")
+        items = {
+            name: FakeItem()
+            for name in (
+                "header", "copy_all", "copy_last", "clear",
+                "format_now", "llm_immediate", "type_mode",
+            )
+        }
+        indicator = self.make_indicator(controller, items)
+        indicator._refresh()
+        self.assertEqual(items["header"].calls[0], ("label", "🎤 Буфер: 1 фраз"))
+        for name in ("copy_all", "copy_last", "clear"):
+            self.assertEqual(items[name].calls[-1], ("sensitive", True))
+        self.assertEqual(items["format_now"].calls[-1], ("sensitive", False))
+        controller.set_llm_immediate(False)
+        indicator._refresh()
+        self.assertEqual(items["format_now"].calls[-1], ("sensitive", True))
+        self.assertEqual(items["llm_immediate"].calls[-1], ("active", False))
+
+    def test_refresh_skips_missing_llm_items_without_formatter(self):
+        controller = tray.TrayController(has_formatter=False)
+        items = {"header": FakeItem(), "copy_all": FakeItem()}
+        indicator = self.make_indicator(controller, items)
+        indicator._refresh()
+        self.assertEqual(items["header"].calls[0], ("label", "🎤 Буфер: 0 фраз"))
+        self.assertEqual(items["copy_all"].calls[-1], ("sensitive", False))
+
+    def test_copy_handlers_put_text_into_clipboard(self):
+        controller = tray.TrayController()
+        controller.append("раз")
+        controller.append("два")
+        indicator = self.make_indicator(
+            controller, {"copy_all": FakeItem(), "copy_last": FakeItem()}
+        )
+        copied = []
+        with patch.object(indicator, "_set_clipboard", side_effect=copied.append):
+            indicator._on_copy_all(None)
+            indicator._on_copy_last(None)
+            controller.clear()
+            indicator._on_copy_last(None)
+        self.assertEqual(copied, ["раз\nдва", "два"])
+
+    def test_toggles_forward_widget_state(self):
+        modes = []
+        controller = tray.TrayController(on_output_mode=lambda t: modes.append(t))
+        indicator = self.make_indicator(controller, {})
+        widget = FakeItem(active=True)
+        indicator._on_output_toggled(widget)
+        self.assertEqual(modes, [True])
+        self.assertTrue(controller.menu_state()["type_mode"])
+
+    def test_format_now_dispatches_via_callback(self):
+        dispatched = []
+        controller = tray.TrayController(
+            has_formatter=True,
+            llm_immediate=False,
+            on_format_request=lambda raws: dispatched.append(raws) or True,
+        )
+        controller.append("раз")
+        indicator = self.make_indicator(controller, {"format_now": FakeItem()})
+        indicator._on_format_now(None)
+        self.assertEqual(dispatched, [["раз"]])
 
 
 class TestTypistBuffer(unittest.IsolatedAsyncioTestCase):
@@ -1290,14 +1399,8 @@ class TestMain(unittest.TestCase):
         module = load_entry_module()
         import tray as tray_module
         import overlay as overlay_module
-        started = {}
-
-        class FakeGTKOverlay:
-            def __init__(self, **kwargs):
-                pass
-
-            def start(self, on_ready=None):
-                started["on_ready"] = on_ready
+        FakeGTKOverlay.started = {}
+        started = FakeGTKOverlay.started
 
         fake_indicator = SimpleNamespace(request_refresh=lambda: None, build=lambda: None)
         with contextlib.ExitStack() as stack:
@@ -1315,7 +1418,35 @@ class TestMain(unittest.TestCase):
         self.assertEqual(typing.output_mode, "buffer")
         self.assertIsNotNone(typing.tray)
         self.assertFalse(typing.tray.menu_state()["type_mode"])
-        self.assertIs(started["on_ready"], fake_indicator.build)
+        self.assertTrue(callable(started["on_ready"]))
+
+    def test_tray_build_failure_forces_type_mode(self):
+        module = load_entry_module()
+        import tray as tray_module
+        import overlay as overlay_module
+
+        class BrokenIndicator:
+            def __init__(self, controller):
+                pass
+
+            def request_refresh(self):
+                pass
+
+            def build(self):
+                raise RuntimeError("no indicator")
+
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(patch.object(overlay_module, "GTKOverlay", FakeGTKOverlay))
+            stack.enter_context(
+                patch.object(tray_module, "tray_available", lambda: True, create=True)
+            )
+            stack.enter_context(
+                patch.object(tray_module, "TrayIndicator", BrokenIndicator, create=True)
+            )
+            module, seen, logs = self.run_main("url: ws://x/stt\n")
+        typing = seen["args"][2]
+        self.assertIsNone(typing.tray)
+        self.assertEqual(typing.output_mode, "type")
 
     def test_request_format_without_loop_is_rejected(self):
         module = load_entry_module()

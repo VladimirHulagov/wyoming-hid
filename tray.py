@@ -159,3 +159,138 @@ class TrayController:
     def _changed(self):
         if self._on_change:
             self._on_change()
+
+
+def tray_available() -> bool:
+    try:
+        import gi
+
+        gi.require_version("AyatanaAppIndicator3", "0.1")
+        from gi.repository import AyatanaAppIndicator3 as _indicator
+
+        return _indicator is not None
+    except (ImportError, ValueError):
+        return False
+
+
+class TrayIndicator:
+    def __init__(self, controller):
+        self._controller = controller
+        self._glib = None
+        self._gtk = None
+        self._gdk = None
+        self._indicator = None
+        self._items = {}
+        controller._on_change = self.request_refresh
+
+    def build(self) -> None:
+        import gi
+
+        gi.require_version("Gtk", "3.0")
+        gi.require_version("AyatanaAppIndicator3", "0.1")
+        from gi.repository import AyatanaAppIndicator3, Gdk, GLib, Gtk
+
+        self._glib = GLib
+        self._gtk = Gtk
+        self._gdk = Gdk
+        self._indicator = AyatanaAppIndicator3.Indicator.new(
+            "wyoming-hid",
+            "audio-input-microphone",
+            AyatanaAppIndicator3.IndicatorCategory.APPLICATION_STATUS,
+        )
+        self._indicator.set_status(AyatanaAppIndicator3.IndicatorStatus.ACTIVE)
+        self._indicator.set_menu(self._build_menu(Gtk))
+        self._refresh()
+
+    def _build_menu(self, Gtk):
+        menu = Gtk.Menu()
+        header = Gtk.MenuItem(label="🎤 Буфер: 0 фраз")
+        header.set_sensitive(False)
+        menu.append(header)
+        self._items["header"] = header
+        menu.append(Gtk.SeparatorMenuItem())
+        for name, label, handler in (
+            ("copy_all", "Копировать всё", self._on_copy_all),
+            ("copy_last", "Копировать последнюю", self._on_copy_last),
+        ):
+            item = Gtk.MenuItem(label=label)
+            item.connect("activate", handler)
+            menu.append(item)
+            self._items[name] = item
+        menu.append(Gtk.SeparatorMenuItem())
+        if self._controller.has_formatter:
+            immediate = Gtk.CheckMenuItem(label="Форматировать LLM сразу")
+            immediate.set_active(self._controller.llm_immediate)
+            immediate.connect("toggled", self._on_llm_toggled)
+            menu.append(immediate)
+            self._items["llm_immediate"] = immediate
+            format_now = Gtk.MenuItem(label="Форматировать сейчас (LLM)")
+            format_now.connect("activate", self._on_format_now)
+            menu.append(format_now)
+            self._items["format_now"] = format_now
+        menu.append(Gtk.SeparatorMenuItem())
+        type_mode = Gtk.CheckMenuItem(label="Печатать под курсором")
+        type_mode.set_active(self._controller.output_type_mode)
+        type_mode.connect("toggled", self._on_output_toggled)
+        menu.append(type_mode)
+        self._items["type_mode"] = type_mode
+        menu.append(Gtk.SeparatorMenuItem())
+        clear = Gtk.MenuItem(label="Очистить буфер")
+        clear.connect("activate", self._on_clear)
+        menu.append(clear)
+        self._items["clear"] = clear
+        menu.show_all()
+        return menu
+
+    def request_refresh(self) -> None:
+        if self._glib is None:
+            self._refresh()
+        else:
+            self._glib.idle_add(self._refresh)
+
+    def _refresh(self) -> bool:
+        state = self._controller.menu_state()
+        if "header" in self._items:
+            self._items["header"].set_label(f"🎤 Буфер: {state['count']} фраз")
+        for name in ("copy_all", "copy_last", "clear"):
+            if name in self._items:
+                self._items[name].set_sensitive(state["has_entries"])
+        if "format_now" in self._items:
+            self._items["format_now"].set_sensitive(state["can_format_now"])
+        self._sync_check("llm_immediate", state["llm_immediate"])
+        self._sync_check("type_mode", state["type_mode"])
+        return False
+
+    def _sync_check(self, name, active):
+        if name not in self._items:
+            return
+        item = self._items[name]
+        if item.get_active() != active:
+            item.set_active(active)
+
+    def _on_copy_all(self, item):
+        text = self._controller.copy_all_text()
+        if text:
+            self._set_clipboard(text)
+
+    def _on_copy_last(self, item):
+        text = self._controller.copy_last_text()
+        if text:
+            self._set_clipboard(text)
+
+    def _set_clipboard(self, text: str) -> None:
+        clipboard = self._gtk.Clipboard.get(self._gdk.SELECTION_CLIPBOARD)
+        clipboard.set_text(text, -1)
+        clipboard.store()
+
+    def _on_format_now(self, item):
+        self._controller.format_now()
+
+    def _on_clear(self, item):
+        self._controller.clear()
+
+    def _on_llm_toggled(self, item):
+        self._controller.set_llm_immediate(item.get_active())
+
+    def _on_output_toggled(self, item):
+        self._controller.set_output_type(item.get_active())

@@ -20,11 +20,11 @@ class GTKOverlay:
         self._thread = None
         self._visible = False
 
-    def start(self):
-        self._thread = threading.Thread(target=self._run_gtk, daemon=True)
+    def start(self, on_ready=None):
+        self._thread = threading.Thread(target=self._run_gtk, args=(on_ready,), daemon=True)
         self._thread.start()
 
-    def _run_gtk(self):
+    def _run_gtk(self, on_ready=None):
         self._window = Gtk.Window(type=Gtk.WindowType.POPUP)
         self._window.set_keep_above(True)
         self._window.set_decorated(False)
@@ -89,6 +89,12 @@ class GTKOverlay:
         self._window.show_all()
         self._window.hide()
         self._center_on_active_monitor()
+
+        if on_ready:
+            try:
+                on_ready()
+            except Exception:
+                log.exception("Tray indicator failed to build")
 
         Gtk.main()
 

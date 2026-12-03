@@ -584,14 +584,29 @@ def main():
                 )
                 indicator = TrayIndicator(controller)
                 controller._on_change = indicator.request_refresh
+
+                def build_indicator():
+                    indicator.build()
+
+                def on_build_failed():
+                    typing.tray = None
+                    typing.output_mode = "type"
+                    controller._on_change = None
+
+                def build_guarded():
+                    try:
+                        build_indicator()
+                    except Exception:
+                        log.exception("Tray indicator failed to build")
+                        on_build_failed()
+
                 typing.tray = controller
                 typing.output_mode = output_mode
+                overlay.start(on_ready=build_guarded)
                 tray = controller
         except Exception:
             log.exception("Tray is unavailable")
-    if tray is not None:
-        overlay.start(on_ready=indicator.build)
-    elif overlay is not None:
+    if overlay is not None and tray is None:
         overlay.start()
     if tray is None and output_mode == "buffer":
         log.warning("Tray is unavailable: typing at the cursor")
