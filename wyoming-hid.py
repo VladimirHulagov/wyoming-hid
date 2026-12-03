@@ -128,12 +128,16 @@ class Typist:
 
     def __init__(
         self, method: str, overlay, gate_while_listening: bool = False,
-        mute_audio: bool = True,
+        mute_audio: bool = True, tray=None, output_mode: str = "buffer",
+        llm_timing: str = "immediate",
     ):
         self.method = method
         self.overlay = overlay
         self.gate_while_listening = gate_while_listening
         self.mute_audio = mute_audio
+        self.tray = tray
+        self.output_mode = output_mode
+        self.llm_timing = llm_timing
         self._muted_by_dictation = False
         self.formatter = None
         self.live_partial = False
@@ -157,8 +161,10 @@ class Typist:
     def on_final(self, text: str):
         self.live_partial = False
         self.listening = False
-        if self.formatter:
+        if self.formatter and (self.output_mode == "type" or self.llm_timing == "immediate"):
             self.formatter.submit(text)
+        elif self.output_mode == "buffer" and self.tray:
+            self.tray.append(text)
         elif not self._gate.is_set():
             self._deferred.append(text)
         else:
@@ -212,6 +218,13 @@ class Typist:
             self.overlay.hide()
 
     def __call__(self, text: str):
+        if self.output_mode == "buffer" and self.tray:
+            if self.llm_timing == "manual":
+                self.tray.replace_oldest_pending(text)
+            else:
+                self.tray.append(text, formatted=True)
+            self.hide_if_idle()
+            return
         if not self._gate.is_set():
             log.debug("Typing waits for the session to end: %r", text)
         self._gate.wait()

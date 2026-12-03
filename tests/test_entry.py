@@ -462,6 +462,68 @@ class TestTrayController(unittest.TestCase):
         self.assertFalse(state["llm_immediate"])
 
 
+class TestTypistBuffer(unittest.IsolatedAsyncioTestCase):
+    def test_buffer_immediate_formats_into_tray(self):
+        module = load_entry_module()
+        events = []
+        controller = tray.TrayController(has_formatter=True)
+        typing = module.Typist("xdotool", None, tray=controller, output_mode="buffer")
+        typing.formatter = FakeFormatter(events)
+        with fake_sinks(module), patch.object(module.subprocess, "run") as run:
+            typing.on_state_change(module.State.IDLE, module.State.DICTATING)
+            events.clear()
+            typing.on_final("привет")
+            self.assertEqual(events, [("submit", "привет")])
+            typing.formatter.pending.clear()
+            typing("Привет.")
+            self.assertEqual(controller.buffer.all_text(), "Привет.")
+        run.assert_not_called()
+
+    def test_buffer_manual_appends_raw_and_formats_on_request(self):
+        module = load_entry_module()
+        events = []
+        controller = tray.TrayController(has_formatter=True, llm_immediate=False)
+        typing = module.Typist(
+            "xdotool", None, tray=controller, output_mode="buffer", llm_timing="manual"
+        )
+        typing.formatter = FakeFormatter(events)
+        with patch.object(module.subprocess, "run") as run:
+            typing.on_final("привет")
+            self.assertEqual(controller.buffer.all_text(), "привет")
+            self.assertEqual(events, [])
+            raws = controller.format_now()
+            self.assertEqual(raws, ["привет"])
+            typing("Привет.")
+            self.assertEqual(controller.buffer.all_text(), "Привет.")
+            self.assertFalse(controller.buffer.has_unformatted())
+        run.assert_not_called()
+
+    def test_type_mode_keeps_llm_immediate(self):
+        module = load_entry_module()
+        events = []
+        controller = tray.TrayController(has_formatter=True)
+        typing = module.Typist(
+            "xdotool", None, tray=controller, output_mode="type", llm_timing="manual"
+        )
+        typing.formatter = FakeFormatter(events)
+        with patch.object(module.subprocess, "run") as run:
+            typing.on_final("привет")
+            self.assertEqual(events, [("submit", "привет")])
+            self.assertEqual(controller.buffer.size(), 0)
+            typing.formatter.pending.clear()
+            typing("Привет.")
+        run.assert_called_once()
+
+    def test_buffer_without_formatter_appends_raw(self):
+        module = load_entry_module()
+        controller = tray.TrayController()
+        typing = module.Typist("xdotool", None, tray=controller, output_mode="buffer")
+        with patch.object(module.subprocess, "run") as run:
+            typing.on_final("привет")
+            self.assertEqual(controller.buffer.all_text(), "привет")
+        run.assert_not_called()
+
+
 class TestKeyDispatcher(unittest.IsolatedAsyncioTestCase):
     async def wait_until(self, condition):
         for _ in range(300):

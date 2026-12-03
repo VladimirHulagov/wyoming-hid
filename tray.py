@@ -85,8 +85,8 @@ class TrayController:
         self._on_format_request = on_format_request
         self._on_change = on_change
 
-    def append(self, text: str) -> None:
-        self.buffer.append(text)
+    def append(self, text: str, formatted: bool = False) -> None:
+        self.buffer.append(text, formatted)
         self._changed()
 
     def replace_oldest_pending(self, text: str) -> None:
