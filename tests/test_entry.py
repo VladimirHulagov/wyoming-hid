@@ -523,6 +523,32 @@ class TestTypistBuffer(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(controller.buffer.all_text(), "привет")
         run.assert_not_called()
 
+    def test_buffer_append_ignores_the_gate(self):
+        module = load_entry_module()
+        controller = tray.TrayController()
+        typing = module.Typist(
+            "xdotool", None, gate_while_listening=True, tray=controller, output_mode="buffer"
+        )
+        with fake_sinks(module), patch.object(module.subprocess, "run") as run:
+            typing.on_state_change(module.State.IDLE, module.State.DICTATING)
+            self.assertFalse(typing._gate.is_set())
+            typing.on_final("привет")
+            self.assertEqual(controller.buffer.size(), 1)
+        run.assert_not_called()
+
+    def test_tray_none_forces_type_mode(self):
+        module = load_entry_module()
+        typing = module.Typist("xdotool", None, output_mode="buffer")
+        self.assertEqual(typing.output_mode, "type")
+
+    def test_buffer_strips_leading_space(self):
+        module = load_entry_module()
+        controller = tray.TrayController()
+        typing = module.Typist("xdotool", None, tray=controller, output_mode="buffer")
+        with patch.object(module.subprocess, "run"):
+            typing.on_final(" остаток")
+            self.assertEqual(controller.buffer.all_text(), "остаток")
+
 
 class TestKeyDispatcher(unittest.IsolatedAsyncioTestCase):
     async def wait_until(self, condition):

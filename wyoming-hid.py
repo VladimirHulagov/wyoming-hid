@@ -136,6 +136,8 @@ class Typist:
         self.gate_while_listening = gate_while_listening
         self.mute_audio = mute_audio
         self.tray = tray
+        if tray is None and output_mode == "buffer":
+            output_mode = "type"
         self.output_mode = output_mode
         self.llm_timing = llm_timing
         self._muted_by_dictation = False
@@ -164,7 +166,7 @@ class Typist:
         if self.formatter and (self.output_mode == "type" or self.llm_timing == "immediate"):
             self.formatter.submit(text)
         elif self.output_mode == "buffer" and self.tray:
-            self.tray.append(text)
+            self.tray.append(text.strip())
         elif not self._gate.is_set():
             self._deferred.append(text)
         else:
@@ -220,9 +222,9 @@ class Typist:
     def __call__(self, text: str):
         if self.output_mode == "buffer" and self.tray:
             if self.llm_timing == "manual":
-                self.tray.replace_oldest_pending(text)
+                self.tray.replace_oldest_pending(text.strip())
             else:
-                self.tray.append(text, formatted=True)
+                self.tray.append(text.strip(), formatted=True)
             self.hide_if_idle()
             return
         if not self._gate.is_set():
