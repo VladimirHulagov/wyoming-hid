@@ -569,18 +569,20 @@ class TestTypistBuffer(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(controller.buffer.size(), 1)
         self.assertFalse(controller.buffer.has_pending())
 
-    def test_immediate_flip_mid_format_replaces_pending(self):
+    def test_manual_flip_mid_format_appends_the_straggler(self):
         module = load_entry_module()
-        controller = tray.TrayController(has_formatter=True, llm_immediate=False)
+        events = []
+        controller = tray.TrayController(has_formatter=True)
         typing = module.Typist(
-            "xdotool", None, tray=controller, output_mode="buffer", llm_timing="manual"
+            "xdotool", None, tray=controller, output_mode="buffer", llm_timing="immediate"
         )
+        typing.formatter = FakeFormatter(events)
         typing.on_final("привет")
-        controller.format_now()
         typing.llm_timing = "manual"
         typing("Привет.")
         self.assertEqual(controller.buffer.all_text(), "Привет.")
         self.assertEqual(controller.buffer.size(), 1)
+        self.assertFalse(controller.buffer.has_pending())
 
 
 class TestRequestFormat(unittest.IsolatedAsyncioTestCase):

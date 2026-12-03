@@ -240,7 +240,7 @@ class Typist:
 
     def __call__(self, text: str):
         if self.output_mode == "buffer" and self.tray:
-            if self.llm_timing == "manual" or self.tray.buffer.has_pending():
+            if self.tray.buffer.has_pending():
                 self.tray.replace_oldest_pending(text.strip())
             else:
                 self.tray.append(text.strip(), formatted=True)
