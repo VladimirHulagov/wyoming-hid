@@ -31,6 +31,9 @@
   moment the ptt key is released (voice mode: when the session ends).
 - Mic audio stops at the ptt release (no tail audio), so the unmuted music
   cannot leak into the final transcript; drain/stop timing is unchanged.
+- Reconnect cleanup no longer segfaults in libasound: the mic reader thread
+  is stopped and joined before the PortAudio stream is closed and terminated
+  (it used to race a blocking `stream.read()` from another thread).
 
 ## Remaining
 

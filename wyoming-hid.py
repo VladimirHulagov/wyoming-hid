@@ -404,9 +404,12 @@ async def run_streaming(
                             await stt.abort()
                         else:
                             typing.restore_audio()
+                        mic_stop.set()
+                        mic_thread.join(timeout=2)
+                        if mic_thread.is_alive():
+                            log.warning("mic_reader did not stop")
                         stream.stop_stream()
                         stream.close()
-                        mic_stop.set()
                         pa.terminate()
                         if typing.overlay:
                             typing.overlay.hide()

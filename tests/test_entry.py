@@ -428,6 +428,37 @@ class FakeStream:
         pass
 
 
+class GatedStream:
+    def __init__(self, calls):
+        self.calls = calls
+
+    def read(self, n, exception_on_overflow=False):
+        self.calls.append("read-enter")
+        if self.calls.count("read-enter") <= 2:
+            time.sleep(0.005)
+        else:
+            time.sleep(0.3)
+        self.calls.append("read-exit")
+        return b"\x00" * n
+
+    def stop_stream(self):
+        self.calls.append("stop")
+
+    def close(self):
+        self.calls.append("close")
+
+
+class GatedPyAudio:
+    def __init__(self, calls):
+        self.calls = calls
+
+    def open(self, **kwargs):
+        return GatedStream(self.calls)
+
+    def terminate(self):
+        self.calls.append("terminate")
+
+
 class FakePyAudio:
     def open(self, **kwargs):
         return FakeStream()
@@ -733,6 +764,32 @@ class TestRunStreaming(unittest.IsolatedAsyncioTestCase):
                 worker.join(2)
         self.assertEqual(events, [("reset",), ("close",)])
         self.assertEqual(stt.aborts, 1)
+
+    async def test_cleanup_closes_the_stream_after_the_mic_reader_exits(self):
+        module = load_entry_module()
+        calls = []
+        gated_pyaudio = SimpleNamespace(PyAudio=lambda: GatedPyAudio(calls), paInt16=8)
+        with restored_signals(), fake_entry_io(module), patch.object(
+            module, "pyaudio", gated_pyaudio
+        ):
+            task, stt = await self.start(module)
+            try:
+                for _ in range(300):
+                    if "read-enter" in calls:
+                        break
+                    await asyncio.sleep(0.01)
+                self.assertIn("read-enter", calls)
+                stt.fail_next_send = True
+                await self.stop(task)
+            finally:
+                pass
+        outstanding = 0
+        for call in calls[: calls.index("stop")]:
+            if call == "read-enter":
+                outstanding += 1
+            elif call == "read-exit":
+                outstanding -= 1
+        self.assertEqual(outstanding, 0)
 
     async def test_key_release_unmutes_immediately(self):
         module = load_entry_module()
