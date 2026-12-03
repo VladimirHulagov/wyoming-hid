@@ -240,11 +240,12 @@ class Typist:
 
     def __call__(self, text: str):
         tray = self.tray
+        if tray and tray.buffer.has_pending():
+            tray.replace_oldest_pending(text.strip())
+            self.hide_if_idle()
+            return
         if self.output_mode == "buffer" and tray:
-            if tray.buffer.has_pending():
-                tray.replace_oldest_pending(text.strip())
-            else:
-                tray.append(text.strip(), formatted=True)
+            tray.append(text.strip(), formatted=True)
             self.hide_if_idle()
             return
         if not self._gate.is_set():

@@ -436,6 +436,15 @@ class TestTrayController(unittest.TestCase):
         controller.replace_oldest_pending("раз!")
         self.assertFalse(controller.menu_state()["can_format_now"])
 
+    def test_format_now_is_gated_in_type_mode(self):
+        controller = tray.TrayController(has_formatter=True)
+        controller.set_llm_immediate(False)
+        controller.append("раз")
+        self.assertTrue(controller.menu_state()["can_format_now"])
+        controller.set_output_type(True)
+        self.assertFalse(controller.menu_state()["can_format_now"])
+        self.assertIsNone(controller.format_now())
+
     def test_format_now_without_formatter_is_disabled(self):
         controller = tray.TrayController()
         controller.set_llm_immediate(False)
@@ -692,6 +701,27 @@ class TestTypistBuffer(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(controller.buffer.all_text(), "Привет.")
         self.assertEqual(controller.buffer.size(), 1)
         self.assertFalse(controller.buffer.has_pending())
+
+    def test_type_mode_still_consumes_pending(self):
+        module = load_entry_module()
+        controller = tray.TrayController(
+            has_formatter=True,
+            llm_immediate=False,
+            on_output_mode=lambda type_mode: setattr(
+                typing, "output_mode", "type" if type_mode else "buffer"
+            ),
+        )
+        typing = module.Typist(
+            "xdotool", None, tray=controller, output_mode="buffer", llm_timing="manual"
+        )
+        typing.on_final("привет")
+        controller.format_now()
+        controller.set_output_type(True)
+        with patch.object(module.subprocess, "run") as run:
+            typing("Привет.")
+            self.assertEqual(controller.buffer.all_text(), "Привет.")
+            self.assertFalse(controller.buffer.has_pending())
+        run.assert_not_called()
 
 
 class TestRequestFormat(unittest.IsolatedAsyncioTestCase):

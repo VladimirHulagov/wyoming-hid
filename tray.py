@@ -140,6 +140,7 @@ class TrayController:
     def can_format_now(self) -> bool:
         return (
             self.has_formatter
+            and not self.output_type_mode
             and not self.llm_immediate
             and self.buffer.has_unformatted()
             and not self.buffer.has_pending()
@@ -227,17 +228,21 @@ class TrayIndicator:
             menu.append(item)
             self._items[name] = item
         menu.append(Gtk.SeparatorMenuItem())
+        llm_items = []
         if self._controller.has_formatter:
             immediate = Gtk.CheckMenuItem(label="Форматировать LLM сразу")
             immediate.set_active(self._controller.llm_immediate)
             immediate.connect("toggled", self._on_llm_toggled)
-            menu.append(immediate)
+            llm_items.append(immediate)
             self._items["llm_immediate"] = immediate
             format_now = Gtk.MenuItem(label="Форматировать сейчас (LLM)")
             format_now.connect("activate", self._on_format_now)
-            menu.append(format_now)
+            llm_items.append(format_now)
             self._items["format_now"] = format_now
-        menu.append(Gtk.SeparatorMenuItem())
+        for item in llm_items:
+            menu.append(item)
+        if llm_items:
+            menu.append(Gtk.SeparatorMenuItem())
         type_mode = Gtk.CheckMenuItem(label="Печатать под курсором")
         type_mode.set_active(self._controller.output_type_mode)
         type_mode.connect("toggled", self._on_output_toggled)
