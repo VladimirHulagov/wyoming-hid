@@ -431,6 +431,18 @@ class TestTrayController(unittest.TestCase):
         self.assertTrue(controller.menu_state()["can_format_now"])
         self.assertTrue(controller.buffer.has_unformatted())
 
+    def test_format_now_rolls_back_when_dispatch_raises(self):
+        def boom(raws):
+            raise RuntimeError("loop closed")
+
+        controller = tray.TrayController(has_formatter=True, on_format_request=boom)
+        controller.set_llm_immediate(False)
+        controller.append("раз")
+        self.assertIsNone(controller.format_now())
+        self.assertEqual(controller.buffer.all_text(), "раз")
+        self.assertFalse(controller.buffer.has_pending())
+        self.assertTrue(controller.menu_state()["can_format_now"])
+
     def test_clear_during_flight_invalidates_pending(self):
         controller = tray.TrayController(has_formatter=True)
         controller.set_llm_immediate(False)

@@ -123,7 +123,11 @@ class TrayController:
             return None
         accepted = True
         if self._on_format_request:
-            accepted = bool(self._on_format_request(raws))
+            try:
+                accepted = bool(self._on_format_request(raws))
+            except Exception:
+                log.exception("Format dispatch failed")
+                accepted = False
         if not accepted:
             self.buffer.cancel_format()
         self._changed()
