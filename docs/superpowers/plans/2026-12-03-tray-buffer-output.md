@@ -633,7 +633,7 @@ Change the Typist construction to:
     )
 ```
 
-After `typing.formatter = formatter` add:
+After `typing.formatter = formatter` **and after the `log.info("URL: ...")` startup line** (the fallback warning must not precede the startup log line — existing tests assert `logs.output[0]`), add:
 
 ```python
     tray = None
