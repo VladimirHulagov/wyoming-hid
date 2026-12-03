@@ -240,7 +240,7 @@ class Typist:
 
     def __call__(self, text: str):
         if self.output_mode == "buffer" and self.tray:
-            if self.llm_timing == "manual":
+            if self.llm_timing == "manual" or self.tray.buffer.has_pending():
                 self.tray.replace_oldest_pending(text.strip())
             else:
                 self.tray.append(text.strip(), formatted=True)
@@ -542,7 +542,6 @@ def main():
     if use_overlay:
         try:
             overlay = GTKOverlay(opacity=overlay_opacity, font_size=overlay_font_size)
-            overlay.start()
             log.info("Overlay started")
         except Exception as e:
             log.warning("Overlay failed, falling back to console: %s", e)
@@ -565,27 +564,35 @@ def main():
     )
 
     tray = None
+    indicator = None
     if overlay is not None:
-        from tray import TrayIndicator, tray_available
+        try:
+            from tray import TrayIndicator, tray_available
 
-        if tray_available():
-            controller = TrayController(
-                has_formatter=formatter is not None,
-                output_type_mode=(output_mode == "type"),
-                llm_immediate=(llm_timing == "immediate"),
-                on_output_mode=lambda type_mode: setattr(
-                    typing, "output_mode", "type" if type_mode else "buffer"
-                ),
-                on_llm_timing=lambda immediate: setattr(
-                    typing, "llm_timing", "immediate" if immediate else "manual"
-                ),
-                on_format_request=lambda raws: request_format(raws, typing, loop_holder),
-            )
-            indicator = TrayIndicator(controller)
-            controller._on_change = indicator.request_refresh
-            typing.tray = controller
-            overlay.start(on_ready=indicator.build)
-            tray = controller
+            if tray_available():
+                controller = TrayController(
+                    has_formatter=formatter is not None,
+                    output_type_mode=(output_mode == "type"),
+                    llm_immediate=(llm_timing == "immediate"),
+                    on_output_mode=lambda type_mode: setattr(
+                        typing, "output_mode", "type" if type_mode else "buffer"
+                    ),
+                    on_llm_timing=lambda immediate: setattr(
+                        typing, "llm_timing", "immediate" if immediate else "manual"
+                    ),
+                    on_format_request=lambda raws: request_format(raws, typing, loop_holder),
+                )
+                indicator = TrayIndicator(controller)
+                controller._on_change = indicator.request_refresh
+                typing.tray = controller
+                typing.output_mode = output_mode
+                tray = controller
+        except Exception:
+            log.exception("Tray is unavailable")
+    if tray is not None:
+        overlay.start(on_ready=indicator.build)
+    elif overlay is not None:
+        overlay.start()
     if tray is None and output_mode == "buffer":
         log.warning("Tray is unavailable: typing at the cursor")
         typing.output_mode = "type"

@@ -30,7 +30,7 @@ class PhraseBuffer:
     def replace_oldest_pending(self, text: str) -> None:
         with self._lock:
             if not self._pending:
-                log.debug("Replacing pending dropped: %r", text)
+                log.warning("Formatted text dropped, no pending entry: %r", text)
                 return
             index = self._pending.pop(0)
             self._entries[index] = {"text": text, "formatted": True}

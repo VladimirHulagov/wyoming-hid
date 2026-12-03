@@ -555,6 +555,52 @@ class TestTypistBuffer(unittest.IsolatedAsyncioTestCase):
             typing.on_final(" остаток")
             self.assertEqual(controller.buffer.all_text(), "остаток")
 
+    def test_manual_flip_mid_format_replaces_pending(self):
+        module = load_entry_module()
+        controller = tray.TrayController(has_formatter=True, llm_immediate=False)
+        typing = module.Typist(
+            "xdotool", None, tray=controller, output_mode="buffer", llm_timing="manual"
+        )
+        typing.on_final("привет")
+        controller.format_now()
+        typing.llm_timing = "immediate"
+        typing("Привет.")
+        self.assertEqual(controller.buffer.all_text(), "Привет.")
+        self.assertEqual(controller.buffer.size(), 1)
+        self.assertFalse(controller.buffer.has_pending())
+
+    def test_immediate_flip_mid_format_replaces_pending(self):
+        module = load_entry_module()
+        controller = tray.TrayController(has_formatter=True, llm_immediate=False)
+        typing = module.Typist(
+            "xdotool", None, tray=controller, output_mode="buffer", llm_timing="manual"
+        )
+        typing.on_final("привет")
+        controller.format_now()
+        typing.llm_timing = "manual"
+        typing("Привет.")
+        self.assertEqual(controller.buffer.all_text(), "Привет.")
+        self.assertEqual(controller.buffer.size(), 1)
+
+
+class TestRequestFormat(unittest.IsolatedAsyncioTestCase):
+    async def test_request_format_submits_on_the_loop(self):
+        module = load_entry_module()
+        events = []
+        typing = module.Typist("xdotool", None)
+        typing.formatter = FakeFormatter(events)
+        holder = {"loop": asyncio.get_running_loop()}
+        self.assertTrue(module.request_format(["раз", "два"], typing, holder))
+        await asyncio.sleep(0.05)
+        self.assertEqual(events, [("submit", "раз"), ("submit", "два")])
+
+    async def test_request_format_with_no_formatter_is_accepted(self):
+        module = load_entry_module()
+        typing = module.Typist("xdotool", None)
+        holder = {"loop": asyncio.get_running_loop()}
+        self.assertTrue(module.request_format(["раз"], typing, holder))
+        await asyncio.sleep(0.05)
+
 
 class TestKeyDispatcher(unittest.IsolatedAsyncioTestCase):
     async def wait_until(self, condition):
@@ -1110,6 +1156,17 @@ class TestRunStreaming(unittest.IsolatedAsyncioTestCase):
             finally:
                 await self.stop(task)
 
+    async def test_loop_holder_tracks_the_active_loop(self):
+        module = load_entry_module()
+        holder = {}
+        with restored_signals(), fake_entry_io(module):
+            task, stt = await self.start(module, loop_holder=holder)
+            try:
+                self.assertIsNotNone(holder.get("loop"))
+            finally:
+                await self.stop(task)
+        self.assertIsNone(holder.get("loop"))
+
 
 class TestMain(unittest.TestCase):
     def run_main(self, text, extra_patches=(), expect_exit=False):
@@ -1226,6 +1283,45 @@ class TestMain(unittest.TestCase):
         module, seen, logs = self.run_main("url: ws://x/stt\noverlay: false\n")
         self.assertEqual(seen["args"][2].output_mode, "type")
         self.assertTrue(any("Tray is unavailable" in line for line in logs.output))
+
+    def test_tray_wiring_restores_buffer_mode(self):
+        module = load_entry_module()
+        import tray as tray_module
+        import overlay as overlay_module
+        started = {}
+
+        class FakeGTKOverlay:
+            def __init__(self, **kwargs):
+                pass
+
+            def start(self, on_ready=None):
+                started["on_ready"] = on_ready
+
+        fake_indicator = SimpleNamespace(request_refresh=lambda: None, build=lambda: None)
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(patch.object(overlay_module, "GTKOverlay", FakeGTKOverlay))
+            stack.enter_context(
+                patch.object(tray_module, "tray_available", lambda: True, create=True)
+            )
+            stack.enter_context(
+                patch.object(
+                    tray_module, "TrayIndicator", lambda controller: fake_indicator, create=True
+                )
+            )
+            module, seen, logs = self.run_main("url: ws://x/stt\n")
+        typing = seen["args"][2]
+        self.assertEqual(typing.output_mode, "buffer")
+        self.assertIsNotNone(typing.tray)
+        self.assertFalse(typing.tray.menu_state()["type_mode"])
+        self.assertIs(started["on_ready"], fake_indicator.build)
+
+    def test_request_format_without_loop_is_rejected(self):
+        module = load_entry_module()
+        events = []
+        typing = module.Typist("xdotool", None)
+        typing.formatter = FakeFormatter(events)
+        self.assertFalse(module.request_format(["раз"], typing, {}))
+        self.assertEqual(events, [])
 
     def test_unknown_activation_exits_with_an_error(self):
         module, seen, logs = self.run_main(
