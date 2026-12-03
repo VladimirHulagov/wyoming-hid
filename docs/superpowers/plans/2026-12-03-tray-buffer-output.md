@@ -587,6 +587,26 @@ and in the outer `finally` (before `if typing.formatter:`):
         if typing.formatter:
 ```
 
+3d-bis. `TrayController` needs the symmetric timing callback so the tray toggle reaches `Typist.llm_timing` (review-mandated). In `tray.py`, add `on_llm_timing=None` to `TrayController.__init__` (store as `self._on_llm_timing`) and call it inside `set_llm_immediate` right after `self.llm_immediate = bool(immediate)`:
+
+```python
+    def set_llm_immediate(self, immediate):
+        self.llm_immediate = bool(immediate)
+        if self._on_llm_timing:
+            self._on_llm_timing(self.llm_immediate)
+        self._changed()
+```
+
+Test addition to `TestTrayController`:
+
+```python
+    def test_llm_timing_toggle_calls_back(self):
+        seen = []
+        controller = tray.TrayController(on_llm_timing=lambda i: seen.append(("llm", i)))
+        controller.set_llm_immediate(False)
+        self.assertEqual(seen, [("llm", False)])
+```
+
 3d. In `main()`, after the `activation` validation block add:
 
 ```python
@@ -624,6 +644,9 @@ After `typing.formatter = formatter` add:
             llm_immediate=(llm_timing == "immediate"),
             on_output_mode=lambda type_mode: setattr(
                 typing, "output_mode", "type" if type_mode else "buffer"
+            ),
+            on_llm_timing=lambda immediate: setattr(
+                typing, "llm_timing", "immediate" if immediate else "manual"
             ),
             on_format_request=lambda raws: request_format(raws, typing, loop_holder),
         )
