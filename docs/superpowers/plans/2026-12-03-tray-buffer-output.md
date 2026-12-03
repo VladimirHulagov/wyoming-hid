@@ -450,7 +450,7 @@ Change `Typist.__call__` to:
             if self.llm_timing == "manual":
                 self.tray.replace_oldest_pending(text)
             else:
-                self.tray.append(text)
+                self.tray.append(text, formatted=True)
             self.hide_if_idle()
             return
         if not self._gate.is_set():
@@ -534,13 +534,15 @@ from tray import TrayController, TrayIndicator, tray_available
 from llm_formatter import build_formatter
 ```
 
-3b. Add a module-level helper after `type_text` (next to the pactl helpers):
+3b. Add a module-level helper after `type_text` (next to the pactl helpers). The contract: `on_format_request` must return an accepted bool — `False` makes the controller roll back pending:
 
 ```python
-def request_format(raws, typing, loop_holder):
+def request_format(raws, typing, loop_holder) -> bool:
     loop = loop_holder.get("loop")
     if loop is None or not raws:
-        return
+        if raws:
+            log.warning("Format request dropped: the loop is not running")
+        return False
 
     def submit_all():
         formatter = typing.formatter
@@ -550,6 +552,7 @@ def request_format(raws, typing, loop_holder):
             formatter.submit(raw)
 
     loop.call_soon_threadsafe(submit_all)
+    return True
 ```
 
 3c. In `run_streaming`, add a `loop_holder=None` parameter (after `ping_interval: float = PING_INTERVAL_S,`), set it where the loop is created, and clear it in the outer `finally`:
@@ -614,6 +617,8 @@ After `typing.formatter = formatter` add:
     if overlay is not None and tray_available():
         controller = TrayController(
             has_formatter=formatter is not None,
+            output_type_mode=(output_mode == "type"),
+            llm_immediate=(llm_timing == "immediate"),
             on_output_mode=lambda type_mode: setattr(
                 typing, "output_mode", "type" if type_mode else "buffer"
             ),
@@ -737,7 +742,8 @@ class TestTrayIndicator(unittest.TestCase):
     def test_format_now_dispatches_via_callback(self):
         dispatched = []
         controller = tray.TrayController(
-            has_formatter=True, on_format_request=dispatched.append
+            has_formatter=True,
+            on_format_request=lambda raws: dispatched.append(raws) or True,
         )
         controller.append("раз")
         indicator = self.make_indicator(controller, {"format_now": FakeItem()})
