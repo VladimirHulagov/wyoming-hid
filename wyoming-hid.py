@@ -239,11 +239,12 @@ class Typist:
             self.overlay.hide()
 
     def __call__(self, text: str):
-        if self.output_mode == "buffer" and self.tray:
-            if self.tray.buffer.has_pending():
-                self.tray.replace_oldest_pending(text.strip())
+        tray = self.tray
+        if self.output_mode == "buffer" and tray:
+            if tray.buffer.has_pending():
+                tray.replace_oldest_pending(text.strip())
             else:
-                self.tray.append(text.strip(), formatted=True)
+                tray.append(text.strip(), formatted=True)
             self.hide_if_idle()
             return
         if not self._gate.is_set():
@@ -589,6 +590,7 @@ def main():
                     indicator.build()
 
                 def on_build_failed():
+                    indicator.abort()
                     typing.tray = None
                     typing.output_mode = "type"
                     controller._on_change = None

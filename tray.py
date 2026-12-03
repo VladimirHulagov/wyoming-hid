@@ -157,8 +157,9 @@ class TrayController:
         }
 
     def _changed(self):
-        if self._on_change:
-            self._on_change()
+        callback = self._on_change
+        if callback:
+            callback()
 
 
 def tray_available() -> bool:
@@ -193,6 +194,7 @@ class TrayIndicator:
         self._glib = GLib
         self._gtk = Gtk
         self._gdk = Gdk
+        self._status_passive = AyatanaAppIndicator3.IndicatorStatus.PASSIVE
         self._indicator = AyatanaAppIndicator3.Indicator.new(
             "wyoming-hid",
             "audio-input-microphone",
@@ -201,6 +203,13 @@ class TrayIndicator:
         self._indicator.set_status(AyatanaAppIndicator3.IndicatorStatus.ACTIVE)
         self._indicator.set_menu(self._build_menu(Gtk))
         self._refresh()
+
+    def abort(self) -> None:
+        if self._indicator is not None:
+            try:
+                self._indicator.set_status(self._status_passive)
+            except Exception:
+                log.debug("Tray indicator hide failed", exc_info=True)
 
     def _build_menu(self, Gtk):
         menu = Gtk.Menu()

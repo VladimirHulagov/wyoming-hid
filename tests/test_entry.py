@@ -1406,11 +1406,11 @@ class TestMain(unittest.TestCase):
         with contextlib.ExitStack() as stack:
             stack.enter_context(patch.object(overlay_module, "GTKOverlay", FakeGTKOverlay))
             stack.enter_context(
-                patch.object(tray_module, "tray_available", lambda: True, create=True)
+                patch.object(tray_module, "tray_available", lambda: True)
             )
             stack.enter_context(
                 patch.object(
-                    tray_module, "TrayIndicator", lambda controller: fake_indicator, create=True
+                    tray_module, "TrayIndicator", lambda controller: fake_indicator
                 )
             )
             module, seen, logs = self.run_main("url: ws://x/stt\n")
@@ -1432,16 +1432,19 @@ class TestMain(unittest.TestCase):
             def request_refresh(self):
                 pass
 
+            def abort(self):
+                pass
+
             def build(self):
                 raise RuntimeError("no indicator")
 
         with contextlib.ExitStack() as stack:
             stack.enter_context(patch.object(overlay_module, "GTKOverlay", FakeGTKOverlay))
             stack.enter_context(
-                patch.object(tray_module, "tray_available", lambda: True, create=True)
+                patch.object(tray_module, "tray_available", lambda: True)
             )
             stack.enter_context(
-                patch.object(tray_module, "TrayIndicator", BrokenIndicator, create=True)
+                patch.object(tray_module, "TrayIndicator", BrokenIndicator)
             )
             module, seen, logs = self.run_main("url: ws://x/stt\n")
         typing = seen["args"][2]
