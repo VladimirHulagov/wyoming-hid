@@ -23,6 +23,7 @@ import yaml
 
 from overlay import GTKOverlay
 from streaming import State, StreamingSTT, log_task_exception
+from tray import TrayController
 from llm_formatter import build_formatter
 
 try:
@@ -121,6 +122,24 @@ def set_sink_mute(muted: bool) -> None:
         )
     except Exception as e:
         log.warning("pactl set-sink-mute failed: %s", e)
+
+
+def request_format(raws, typing, loop_holder) -> bool:
+    loop = loop_holder.get("loop")
+    if loop is None or not raws:
+        if raws:
+            log.warning("Format request dropped: the loop is not running")
+        return False
+
+    def submit_all():
+        formatter = typing.formatter
+        if formatter is None:
+            return
+        for raw in raws:
+            formatter.submit(raw)
+
+    loop.call_soon_threadsafe(submit_all)
+    return True
 
 
 class Typist:
@@ -285,6 +304,7 @@ async def run_streaming(
     key_monitor=None,
     key_dispatcher=None,
     ping_interval: float = PING_INTERVAL_S,
+    loop_holder=None,
 ):
     extra_headers = {"Proxy-Authorization": auth_header} if auth_header else {}
 
@@ -304,6 +324,8 @@ async def run_streaming(
     loop = asyncio.get_running_loop()
     if key_dispatcher is not None:
         key_dispatcher.loop = loop
+    if loop_holder is not None:
+        loop_holder["loop"] = loop
 
     try:
         while not shutting_down:
@@ -442,6 +464,8 @@ async def run_streaming(
     finally:
         if key_dispatcher is not None:
             key_dispatcher.loop = None
+        if loop_holder is not None:
+            loop_holder["loop"] = None
         if typing.formatter:
             typing.open_gate()
             await typing.formatter.close()
@@ -469,6 +493,19 @@ def main():
         log.error("Invalid activation %r: expected 'ptt' or 'voice'", cfg.get("activation"))
         sys.exit(1)
     ptt = activation == "ptt"
+
+    output_mode = str(cfg.get("output", "buffer")).lower()
+    if output_mode not in ("buffer", "type"):
+        log.error("Invalid output %r: expected 'buffer' or 'type'", cfg.get("output"))
+        sys.exit(1)
+    llm_timing = str(cfg.get("llm_timing", "immediate")).lower()
+    if llm_timing not in ("immediate", "manual"):
+        log.error(
+            "Invalid llm_timing %r: expected 'immediate' or 'manual'",
+            cfg.get("llm_timing"),
+        )
+        sys.exit(1)
+    loop_holder = {}
 
     ws_url = args.url or cfg.get("url", "ws://localhost:8080/stt")
     user = args.user or cfg.get("user", "")
@@ -511,7 +548,10 @@ def main():
             log.warning("Overlay failed, falling back to console: %s", e)
             overlay = None
 
-    typing = Typist(typing_method, overlay, gate_while_listening=ptt, mute_audio=mute_audio)
+    typing = Typist(
+        typing_method, overlay, gate_while_listening=ptt,
+        mute_audio=mute_audio, output_mode=output_mode, llm_timing=llm_timing,
+    )
     formatter = None
     try:
         formatter = build_formatter(cfg.get("llm"), typing)
@@ -524,6 +564,32 @@ def main():
         ws_url, typing_method, use_overlay, "on" if formatter else "off", activation,
     )
 
+    tray = None
+    if overlay is not None:
+        from tray import TrayIndicator, tray_available
+
+        if tray_available():
+            controller = TrayController(
+                has_formatter=formatter is not None,
+                output_type_mode=(output_mode == "type"),
+                llm_immediate=(llm_timing == "immediate"),
+                on_output_mode=lambda type_mode: setattr(
+                    typing, "output_mode", "type" if type_mode else "buffer"
+                ),
+                on_llm_timing=lambda immediate: setattr(
+                    typing, "llm_timing", "immediate" if immediate else "manual"
+                ),
+                on_format_request=lambda raws: request_format(raws, typing, loop_holder),
+            )
+            indicator = TrayIndicator(controller)
+            controller._on_change = indicator.request_refresh
+            typing.tray = controller
+            overlay.start(on_ready=indicator.build)
+            tray = controller
+    if tray is None and output_mode == "buffer":
+        log.warning("Tray is unavailable: typing at the cursor")
+        typing.output_mode = "type"
+
     try:
         asyncio.run(run_streaming(
             ws_url, auth, typing,
@@ -534,6 +600,7 @@ def main():
             key_monitor=key_monitor,
             key_dispatcher=key_dispatcher,
             ping_interval=ping_interval,
+            loop_holder=loop_holder,
         ))
     except KeyboardInterrupt:
         pass

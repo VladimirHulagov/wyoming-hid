@@ -371,6 +371,12 @@ class TestTrayController(unittest.TestCase):
         self.assertTrue(controller.menu_state()["type_mode"])
         self.assertFalse(controller.menu_state()["llm_immediate"])
 
+    def test_llm_timing_toggle_calls_back(self):
+        seen = []
+        controller = tray.TrayController(on_llm_timing=lambda i: seen.append(("llm", i)))
+        controller.set_llm_immediate(False)
+        self.assertEqual(seen, [("llm", False)])
+
     def test_format_now_gates_and_dispatches(self):
         dispatched = []
 
@@ -1191,6 +1197,35 @@ class TestMain(unittest.TestCase):
         self.assertFalse(seen["args"][2].mute_audio)
         module, seen, logs = self.run_main("url: ws://x/stt\noverlay: false\n")
         self.assertTrue(seen["args"][2].mute_audio)
+
+    def test_output_and_llm_timing_comes_from_config(self):
+        module, seen, logs = self.run_main(
+            "url: ws://x/stt\noverlay: false\noutput: type\nllm_timing: manual\n"
+        )
+        self.assertEqual(seen["args"][2].output_mode, "type")
+        self.assertEqual(seen["args"][2].llm_timing, "manual")
+        self.assertIsInstance(seen["loop_holder"], dict)
+        module, seen, logs = self.run_main("url: ws://x/stt\noverlay: false\n")
+        self.assertEqual(seen["args"][2].llm_timing, "immediate")
+
+    def test_invalid_output_exits_with_an_error(self):
+        module, seen, logs = self.run_main(
+            "url: ws://x/stt\noverlay: false\noutput: speech\n", expect_exit=True
+        )
+        self.assertEqual(seen["exit_code"], 1)
+        self.assertIn("Invalid output", logs.output[0])
+
+    def test_invalid_llm_timing_exits_with_an_error(self):
+        module, seen, logs = self.run_main(
+            "url: ws://x/stt\noverlay: false\nllm_timing: sometime\n", expect_exit=True
+        )
+        self.assertEqual(seen["exit_code"], 1)
+        self.assertIn("Invalid llm_timing", logs.output[0])
+
+    def test_tray_fallback_types_at_cursor(self):
+        module, seen, logs = self.run_main("url: ws://x/stt\noverlay: false\n")
+        self.assertEqual(seen["args"][2].output_mode, "type")
+        self.assertTrue(any("Tray is unavailable" in line for line in logs.output))
 
     def test_unknown_activation_exits_with_an_error(self):
         module, seen, logs = self.run_main(

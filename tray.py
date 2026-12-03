@@ -72,6 +72,7 @@ class TrayController:
         self,
         has_formatter=False,
         on_output_mode=None,
+        on_llm_timing=None,
         on_format_request=None,
         on_change=None,
         output_type_mode: bool = False,
@@ -82,6 +83,7 @@ class TrayController:
         self.llm_immediate = bool(llm_immediate)
         self.has_formatter = has_formatter
         self._on_output_mode = on_output_mode
+        self._on_llm_timing = on_llm_timing
         self._on_format_request = on_format_request
         self._on_change = on_change
 
@@ -111,6 +113,8 @@ class TrayController:
 
     def set_llm_immediate(self, immediate: bool) -> None:
         self.llm_immediate = bool(immediate)
+        if self._on_llm_timing:
+            self._on_llm_timing(self.llm_immediate)
         self._changed()
 
     def format_now(self) -> list[str] | None:
