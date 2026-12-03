@@ -351,6 +351,15 @@ class TestPhraseBuffer(unittest.TestCase):
         self.assertEqual(buf.all_text(), "раз!")
         self.assertFalse(buf.has_unformatted())
 
+    def test_formatted_append_is_excluded_from_formatting(self):
+        buf = tray.PhraseBuffer()
+        buf.append("готовая", formatted=True)
+        buf.append("сырая")
+        self.assertEqual(buf.begin_format(), ["сырая"])
+        buf.replace_oldest_pending("сырая!")
+        self.assertEqual(buf.all_text(), "готовая\nсырая!")
+        self.assertFalse(buf.has_unformatted())
+
 
 class TestTrayController(unittest.TestCase):
     def test_toggles_call_back_and_are_reflected(self):
@@ -364,8 +373,13 @@ class TestTrayController(unittest.TestCase):
 
     def test_format_now_gates_and_dispatches(self):
         dispatched = []
+
+        def dispatch(raws):
+            dispatched.append(raws)
+            return True
+
         controller = tray.TrayController(
-            has_formatter=True, on_format_request=dispatched.append
+            has_formatter=True, on_format_request=dispatch
         )
         self.assertIsNone(controller.format_now())
         controller.set_llm_immediate(False)
@@ -403,6 +417,37 @@ class TestTrayController(unittest.TestCase):
         controller.clear()
         controller.set_output_type(False)
         self.assertEqual(len(ticks), 3)
+
+    def test_format_now_rolls_back_when_dispatch_is_rejected(self):
+        controller = tray.TrayController(
+            has_formatter=True,
+            on_format_request=lambda raws: False,
+        )
+        controller.set_llm_immediate(False)
+        controller.append("раз")
+        self.assertIsNone(controller.format_now())
+        self.assertEqual(controller.buffer.all_text(), "раз")
+        self.assertFalse(controller.buffer.has_pending())
+        self.assertTrue(controller.menu_state()["can_format_now"])
+        self.assertTrue(controller.buffer.has_unformatted())
+
+    def test_clear_during_flight_invalidates_pending(self):
+        controller = tray.TrayController(has_formatter=True)
+        controller.set_llm_immediate(False)
+        controller.append("раз")
+        self.assertIsNotNone(controller.format_now())
+        controller.clear()
+        controller.append("новая")
+        controller.replace_oldest_pending("x")
+        self.assertEqual(controller.buffer.all_text(), "новая")
+        self.assertFalse(controller.buffer.has_pending())
+        self.assertTrue(controller.buffer.has_unformatted())
+
+    def test_initial_modes_are_settable(self):
+        controller = tray.TrayController(output_type_mode=True, llm_immediate=False)
+        state = controller.menu_state()
+        self.assertTrue(state["type_mode"])
+        self.assertFalse(state["llm_immediate"])
 
 
 class TestKeyDispatcher(unittest.IsolatedAsyncioTestCase):
