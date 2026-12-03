@@ -341,8 +341,9 @@ class TestTypistBuffer(unittest.IsolatedAsyncioTestCase):
         controller = tray.TrayController(has_formatter=True)
         typing = module.Typist("xdotool", None, tray=controller, output_mode="buffer")
         typing.formatter = FakeFormatter(events)
-        with patch.object(module.subprocess, "run") as run:
+        with fake_sinks(module), patch.object(module.subprocess, "run") as run:
             typing.on_state_change(module.State.IDLE, module.State.DICTATING)
+            events.clear()
             typing.on_final("привет")
             self.assertEqual(events, [("submit", "привет")])
             typing.formatter.pending.clear()
@@ -353,12 +354,14 @@ class TestTypistBuffer(unittest.IsolatedAsyncioTestCase):
     def test_buffer_manual_appends_raw_and_formats_on_request(self):
         module = load_entry_module()
         events = []
-        controller = tray.TrayController(has_formatter=True)
+        controller = tray.TrayController(has_formatter=True, llm_immediate=False)
         typing = module.Typist(
             "xdotool", None, tray=controller, output_mode="buffer", llm_timing="manual"
         )
         typing.formatter = FakeFormatter(events)
         with patch.object(module.subprocess, "run") as run:
+            typing.on_state_change(module.State.IDLE, module.State.DICTATING)
+            events.clear()
             typing.on_final("привет")
             self.assertEqual(controller.buffer.all_text(), "привет")
             self.assertEqual(events, [])
