@@ -12,6 +12,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import hotkey
+import tray
 
 import websockets
 from streaming import State
@@ -307,6 +308,101 @@ class TestDictationMute(unittest.IsolatedAsyncioTestCase):
             typing.on_state_change(module.State.IDLE, module.State.DICTATING)
             typing.on_state_change(module.State.DICTATING, module.State.IDLE)
         self.assertEqual(calls, [["pactl", "get-sink-mute", "@DEFAULT_SINK@"]])
+
+
+class TestPhraseBuffer(unittest.TestCase):
+    def test_append_all_last_clear(self):
+        buf = tray.PhraseBuffer()
+        self.assertIsNone(buf.last_text())
+        self.assertEqual(buf.all_text(), "")
+        buf.append("первая")
+        buf.append("вторая")
+        self.assertEqual(buf.size(), 2)
+        self.assertEqual(buf.all_text(), "первая\nвторая")
+        self.assertEqual(buf.last_text(), "вторая")
+        buf.clear()
+        self.assertEqual(buf.size(), 0)
+        self.assertIsNone(buf.last_text())
+
+    def test_blank_append_is_ignored(self):
+        buf = tray.PhraseBuffer()
+        buf.append("   ")
+        self.assertEqual(buf.size(), 0)
+
+    def test_format_replaces_only_pending_in_order(self):
+        buf = tray.PhraseBuffer()
+        buf.append("раз")
+        buf.append("два")
+        self.assertEqual(buf.begin_format(), ["раз", "два"])
+        buf.append("три")
+        buf.replace_oldest_pending("раз!")
+        buf.replace_oldest_pending("два!")
+        buf.replace_oldest_pending("лишнее")
+        self.assertEqual(buf.all_text(), "раз!\nдва!\nтри")
+        self.assertTrue(buf.has_unformatted())
+        self.assertEqual(buf.begin_format(), ["три"])
+
+    def test_replacement_marks_formatted_and_extra_is_ignored(self):
+        buf = tray.PhraseBuffer()
+        buf.append("раз")
+        buf.begin_format()
+        buf.replace_oldest_pending("раз!")
+        buf.replace_oldest_pending("ничего")
+        self.assertEqual(buf.all_text(), "раз!")
+        self.assertFalse(buf.has_unformatted())
+
+
+class TestTrayController(unittest.TestCase):
+    def test_toggles_call_back_and_are_reflected(self):
+        seen = []
+        controller = tray.TrayController(on_output_mode=lambda t: seen.append(("out", t)))
+        controller.set_output_type(True)
+        controller.set_llm_immediate(False)
+        self.assertEqual(seen, [("out", True)])
+        self.assertTrue(controller.menu_state()["type_mode"])
+        self.assertFalse(controller.menu_state()["llm_immediate"])
+
+    def test_format_now_gates_and_dispatches(self):
+        dispatched = []
+        controller = tray.TrayController(
+            has_formatter=True, on_format_request=dispatched.append
+        )
+        self.assertIsNone(controller.format_now())
+        controller.set_llm_immediate(False)
+        self.assertIsNone(controller.format_now())
+        controller.append("раз")
+        self.assertEqual(controller.format_now(), ["раз"])
+        self.assertEqual(dispatched, [["раз"]])
+        self.assertFalse(controller.menu_state()["can_format_now"])
+        self.assertIsNone(controller.format_now())
+        self.assertEqual(dispatched, [["раз"]])
+        controller.replace_oldest_pending("раз!")
+        self.assertFalse(controller.menu_state()["can_format_now"])
+
+    def test_format_now_without_formatter_is_disabled(self):
+        controller = tray.TrayController()
+        controller.set_llm_immediate(False)
+        controller.append("раз")
+        self.assertIsNone(controller.format_now())
+
+    def test_copy_returns_text(self):
+        controller = tray.TrayController()
+        self.assertIsNone(controller.copy_last_text())
+        controller.append("раз")
+        controller.append("два")
+        self.assertEqual(controller.copy_all_text(), "раз\nдва")
+        self.assertEqual(controller.copy_last_text(), "два")
+        controller.clear()
+        self.assertIsNone(controller.copy_last_text())
+        self.assertEqual(controller.copy_all_text(), "")
+
+    def test_changes_notify_on_change(self):
+        ticks = []
+        controller = tray.TrayController(on_change=lambda: ticks.append(1))
+        controller.append("раз")
+        controller.clear()
+        controller.set_output_type(False)
+        self.assertEqual(len(ticks), 3)
 
 
 class TestKeyDispatcher(unittest.IsolatedAsyncioTestCase):
