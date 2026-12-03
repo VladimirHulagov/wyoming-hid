@@ -9,7 +9,7 @@ activation: voice             # ptt: hold ptt_key to dictate | voice: say wake_p
 ptt_key: Alt_R                # ptt only: the X keysym to hold
 mute_audio: true              # mute system audio while dictating
 output: buffer                # buffer: text goes to the tray buffer | type: typed at the cursor
- manual: raw text, format on request from the tray| manual: raw text, format on request from the tray
+llm_timing: immediate         # immediate: format each utterance as it arrives | manual: raw text, format on request from the tray
 
 # Voice activation (activation: voice)
 wake_phrase: "голосовой ввод"   # say this to start dictation
