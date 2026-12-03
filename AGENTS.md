@@ -23,6 +23,10 @@ Two activation modes: push-to-talk (hold `ptt_key`, default right Alt) and voice
 - `hotkey.py` — `KeyMonitor`: polls one X keysym via `XQueryKeymap` (no grab),
   callbacks from its daemon thread; Xlib imported lazily.
 - `overlay.py` — GTK3 floating partials window (daemon thread + `GLib.idle_add`).
+- `tray.py` — `PhraseBuffer`/`TrayController` (pure buffer state, thread-safe)
+  and `TrayIndicator` (Ayatana shell built in the overlay's GTK thread);
+  «Форматировать сейчас» marshals to the asyncio loop via
+  `request_format`/`loop_holder`.
 - `llm_formatter.py` — optional LLM formatting (`OrderedFormatter`, worker
   threads) with `looks_faithful` validation; rejects → raw typing (nothing lost).
 - `tests/` — stdlib `unittest` run through `python3 -m pytest`.

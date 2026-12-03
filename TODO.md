@@ -34,6 +34,11 @@
 - Reconnect cleanup no longer segfaults in libasound: the mic reader thread
   is stopped and joined before the PortAudio stream is closed and terminated
   (it used to race a blocking `stream.read()` from another thread).
+- Tray buffer output (`output: buffer` by default): phrases accumulate in an
+  Ayatana tray menu with copy-all/last, clear, an on-the-fly buffer/typing
+  toggle and LLM timing (`llm_timing: immediate|manual`, whole-buffer
+  «Форматировать сейчас» replaces pending entries in place). No tray →
+  automatic fallback to typing.
 
 ## Remaining
 

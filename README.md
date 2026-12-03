@@ -51,6 +51,8 @@ method: xdotool    # xdotool | ydotool
 activation: voice     # ptt: hold ptt_key to dictate | voice: say wake_phrase
 ptt_key: Alt_R        # ptt only: the X keysym to hold
 mute_audio: true      # mute system audio while dictating
+output: buffer         # buffer: text goes to the tray buffer | type: typed at the cursor
+llm_timing: immediate  # immediate: format each utterance | manual: format on request from the tray
 
 # Voice activation (activation: voice)
 wake_phrase: "голосовой ввод"   # say this to start dictation
@@ -74,6 +76,10 @@ With `activation: ptt` hold `ptt_key` (the right Alt by default), speak, and rel
 - `ptt_key` is an X keysym name known to python-xlib (`Alt_R`, `Super_R`, `Menu`, ...); unknown names are reported at startup.
 - The microphone stays open for 1.5 s after the release so the server can finalize the stream.
 - With `mute_audio: true` (default) system audio is muted while you hold the key and restored the moment you release it (voice mode: when the session ends); if audio was already muted, it stays muted.
+
+### Tray buffer
+
+With `output: buffer` (default) recognized phrases are not typed at the cursor but collected in the tray icon's buffer (Ayatana indicator in the GNOME panel). The menu offers «Копировать всё», «Копировать последнюю», «Очистить буфер», a «Печатать под курсором» toggle that switches to the classic typing behavior on the fly, and — with the `llm` section enabled — a «Форматировать LLM сразу» toggle plus «Форматировать сейчас (LLM)» to paraphrase the whole buffer on request (`llm_timing: manual`). The buffer lives in memory: it is empty after a restart. Without the tray (no AyatanaAppIndicator3 or no overlay) the tool falls back to typing at the cursor.
 
 ## LLM Formatting
 
