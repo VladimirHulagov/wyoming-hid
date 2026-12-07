@@ -629,18 +629,17 @@ class TestTrayController(unittest.TestCase):
             has_formatter=True, on_summary_request=lambda text: True
         )
         controller.append("раз")
-        controller.request_summary()
-        controller.replace_oldest_pending("x")
-        self.assertIsNone(controller.menu_state()["status"])
-        controller.request_summary()
-        controller.set_llm_immediate(False)
-        self.assertIsNone(controller.menu_state()["status"])
-        controller.request_summary()
-        controller.set_output_type(True)
-        self.assertIsNone(controller.menu_state()["status"])
-        controller.request_summary()
-        controller.clear()
-        self.assertIsNone(controller.menu_state()["status"])
+        for mutator in (
+            lambda: controller.replace_oldest_pending("x"),
+            lambda: controller.set_llm_immediate(False),
+            lambda: controller.set_output_type(True),
+            lambda: controller.clear(),
+        ):
+            self.assertIsNotNone(controller.request_summary())
+            mutator()
+            self.assertIsNone(controller.menu_state()["status"])
+            controller.summary_failed()
+        controller.append("два")
 
 
 class TestTrayIndicator(unittest.TestCase):

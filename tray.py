@@ -208,6 +208,7 @@ class TrayController:
 
     def summary_failed(self) -> None:
         if self._summary_generation != self.buffer.generation():
+            log.warning("Stale summary failure dropped: the buffer was cleared")
             self.summary_in_progress = False
             self.status = None
             self._changed()
