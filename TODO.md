@@ -39,6 +39,8 @@
   toggle and LLM timing (`llm_timing: immediate|manual`, whole-buffer
   «Форматировать сейчас» replaces pending entries in place). No tray →
   automatic fallback to typing.
+- Tray menu action «Скопировать пересказ (LLM)»: whole-buffer LLM summary to
+  clipboard + buffer entry, with running/done/failed header status.
 
 ## Remaining
 

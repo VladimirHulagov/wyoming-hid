@@ -79,7 +79,7 @@ With `activation: ptt` hold `ptt_key` (the right Alt by default), speak, and rel
 
 ### Tray buffer
 
-With `output: buffer` (default) recognized phrases are not typed at the cursor but collected in the tray icon's buffer (Ayatana indicator in the GNOME panel). The menu offers «Копировать всё», «Копировать последнюю», «Очистить буфер», a «Печатать под курсором» toggle that switches to the classic typing behavior on the fly, and — with the `llm` section enabled — a «Форматировать LLM сразу» toggle plus «Форматировать сейчас (LLM)» to paraphrase the whole buffer on request (`llm_timing: manual`). The buffer lives in memory: it is empty after a restart. Without the tray (no AyatanaAppIndicator3 or no overlay) the tool falls back to typing at the cursor.
+With `output: buffer` (default) recognized phrases are not typed at the cursor but collected in the tray icon's buffer (Ayatana indicator in the GNOME panel). The menu offers «Копировать всё», «Копировать последнюю», «Очистить буфер», a «Печатать под курсором» toggle that switches to the classic typing behavior on the fly, and — with the `llm` section enabled — a «Форматировать LLM сразу» toggle plus «Форматировать сейчас (LLM)» to paraphrase the whole buffer on request (`llm_timing: manual`). «Скопировать пересказ (LLM)» — summarises the whole buffer with the LLM and puts the result on the system clipboard and into the buffer as a new (already formatted) entry; the header shows «Пересказываю…» / «Пересказ скопирован» / «Пересказ не удался» until the next buffer change. The item is hidden when LLM formatting is off. The buffer lives in memory: it is empty after a restart. Without the tray (no AyatanaAppIndicator3 or no overlay) the tool falls back to typing at the cursor.
 
 ## LLM Formatting
 
