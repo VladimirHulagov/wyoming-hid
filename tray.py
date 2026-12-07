@@ -62,11 +62,6 @@ class PhraseBuffer:
         with self._lock:
             return bool(self._pending)
 
-    def mark_all_formatted(self) -> None:
-        with self._lock:
-            for entry in self._entries:
-                entry["formatted"] = True
-
     def cancel_format(self) -> None:
         with self._lock:
             self._pending = []
@@ -185,7 +180,6 @@ class TrayController:
         text = text.strip()
         self.summary_in_progress = False
         self.status = "Пересказ скопирован"
-        self.buffer.mark_all_formatted()
         self.buffer.append(text, formatted=True)
         self._changed()
         callback = self.on_summary_done

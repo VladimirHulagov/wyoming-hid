@@ -546,7 +546,7 @@ class TestTrayController(unittest.TestCase):
         self.assertEqual(controller.buffer.all_text(), "раз\nИтог.")
         self.assertEqual(controller.menu_state()["status"], "Пересказ скопирован")
         self.assertFalse(controller.summary_in_progress)
-        self.assertFalse(controller.menu_state()["has_unformatted"])
+        self.assertTrue(controller.menu_state()["has_unformatted"])
         self.assertEqual(done, ["Итог."])
 
     def test_summary_failure_sets_failed_status(self):
