@@ -562,6 +562,7 @@ class TestTrayController(unittest.TestCase):
         self.assertFalse(controller.summary_in_progress)
         self.assertTrue(controller.menu_state()["has_unformatted"])
         self.assertEqual(done, ["Итог."])
+        self.assertEqual(controller.buffer.begin_format(), ["раз"])
 
     def test_summary_failure_sets_failed_status(self):
         controller = tray.TrayController(
