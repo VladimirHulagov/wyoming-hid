@@ -754,11 +754,26 @@ class TestTrayIndicator(unittest.TestCase):
         self.assertEqual(
             items["header"].calls[-1], ("label", "🎤 Буфер: 1 фраз — Пересказываю…")
         )
-        controller.set_summary_result("Итог.")
+        with patch.object(indicator, "_set_clipboard"):
+            controller.set_summary_result("Итог.")
         indicator._refresh()
         self.assertEqual(
             items["header"].calls[-1], ("label", "🎤 Буфер: 2 фраз — Пересказ скопирован")
         )
+
+    def test_summary_done_marshals_via_glib_when_built(self):
+        controller = tray.TrayController(
+            has_formatter=True, on_summary_request=lambda text: True
+        )
+        controller.append("раз")
+        indicator = self.make_indicator(controller, {})
+        queued = []
+        indicator._glib = SimpleNamespace(idle_add=lambda cb, *args: queued.append((cb, args)))
+        controller.request_summary()
+        with patch.object(indicator, "_set_clipboard") as clipboard:
+            controller.set_summary_result("Итог.")
+            clipboard.assert_not_called()
+            self.assertEqual(queued[-1], (clipboard, ("Итог.",)))
 
 
 class TestTypistBuffer(unittest.IsolatedAsyncioTestCase):
