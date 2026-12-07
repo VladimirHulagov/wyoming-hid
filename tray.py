@@ -62,6 +62,11 @@ class PhraseBuffer:
         with self._lock:
             return bool(self._pending)
 
+    def mark_all_formatted(self) -> None:
+        with self._lock:
+            for entry in self._entries:
+                entry["formatted"] = True
+
     def cancel_format(self) -> None:
         with self._lock:
             self._pending = []
@@ -74,6 +79,7 @@ class TrayController:
         on_output_mode=None,
         on_llm_timing=None,
         on_format_request=None,
+        on_summary_request=None,
         on_change=None,
         output_type_mode: bool = False,
         llm_immediate: bool = True,
@@ -85,13 +91,19 @@ class TrayController:
         self._on_output_mode = on_output_mode
         self._on_llm_timing = on_llm_timing
         self._on_format_request = on_format_request
+        self._on_summary_request = on_summary_request
         self._on_change = on_change
+        self.on_summary_done = None
+        self.summary_in_progress = False
+        self.status = None
 
     def append(self, text: str, formatted: bool = False) -> None:
+        self.status = None
         self.buffer.append(text, formatted)
         self._changed()
 
     def replace_oldest_pending(self, text: str) -> None:
+        self.status = None
         self.buffer.replace_oldest_pending(text)
         self._changed()
 
@@ -102,16 +114,19 @@ class TrayController:
         return self.buffer.last_text()
 
     def clear(self) -> None:
+        self.status = None
         self.buffer.clear()
         self._changed()
 
     def set_output_type(self, type_mode: bool) -> None:
+        self.status = None
         self.output_type_mode = bool(type_mode)
         if self._on_output_mode:
             self._on_output_mode(self.output_type_mode)
         self._changed()
 
     def set_llm_immediate(self, immediate: bool) -> None:
+        self.status = None
         self.llm_immediate = bool(immediate)
         if self._on_llm_timing:
             self._on_llm_timing(self.llm_immediate)
@@ -146,6 +161,52 @@ class TrayController:
             and not self.buffer.has_pending()
         )
 
+    def request_summary(self):
+        if not self.can_copy_summary():
+            self._changed()
+            return None
+        text = self.buffer.all_text()
+        self.summary_in_progress = True
+        self.status = "Пересказываю…"
+        accepted = True
+        if self._on_summary_request:
+            try:
+                accepted = bool(self._on_summary_request(text))
+            except Exception:
+                log.exception("Summary dispatch failed")
+                accepted = False
+        if not accepted:
+            self.summary_in_progress = False
+            self.status = "Пересказ не удался"
+        self._changed()
+        return text if accepted else None
+
+    def set_summary_result(self, text: str) -> None:
+        text = text.strip()
+        self.summary_in_progress = False
+        self.status = "Пересказ скопирован"
+        self.buffer.mark_all_formatted()
+        self.buffer.append(text, formatted=True)
+        self._changed()
+        callback = self.on_summary_done
+        if callback:
+            try:
+                callback(text)
+            except Exception:
+                log.exception("Summary done callback failed")
+
+    def summary_failed(self) -> None:
+        self.summary_in_progress = False
+        self.status = "Пересказ не удался"
+        self._changed()
+
+    def can_copy_summary(self) -> bool:
+        return (
+            self.has_formatter
+            and self.buffer.size() > 0
+            and not self.summary_in_progress
+        )
+
     def menu_state(self) -> dict:
         count = self.buffer.size()
         return {
@@ -153,6 +214,8 @@ class TrayController:
             "has_entries": count > 0,
             "has_unformatted": self.buffer.has_unformatted(),
             "can_format_now": self.can_format_now(),
+            "can_copy_summary": self.can_copy_summary(),
+            "status": self.status,
             "type_mode": self.output_type_mode,
             "llm_immediate": self.llm_immediate,
         }

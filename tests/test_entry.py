@@ -513,6 +513,90 @@ class TestTrayController(unittest.TestCase):
         self.assertTrue(state["type_mode"])
         self.assertFalse(state["llm_immediate"])
 
+    def test_summary_request_gates_and_dispatches(self):
+        dispatched = []
+
+        def dispatch(text):
+            dispatched.append(text)
+            return True
+
+        controller = tray.TrayController(has_formatter=True, on_summary_request=dispatch)
+        self.assertFalse(controller.menu_state()["can_copy_summary"])
+        self.assertIsNone(controller.request_summary())
+        controller.append("раз")
+        controller.append("два", formatted=True)
+        self.assertTrue(controller.menu_state()["can_copy_summary"])
+        self.assertEqual(controller.request_summary(), "раз\nдва")
+        self.assertEqual(dispatched, ["раз\nдва"])
+        state = controller.menu_state()
+        self.assertFalse(state["can_copy_summary"])
+        self.assertEqual(state["status"], "Пересказываю…")
+        self.assertIsNone(controller.request_summary())
+        self.assertEqual(dispatched, ["раз\nдва"])
+
+    def test_summary_result_appends_formatted_entry(self):
+        done = []
+        controller = tray.TrayController(
+            has_formatter=True, on_summary_request=lambda text: True
+        )
+        controller.append("раз")
+        controller.on_summary_done = done.append
+        controller.request_summary()
+        controller.set_summary_result("Итог.")
+        self.assertEqual(controller.buffer.all_text(), "раз\nИтог.")
+        self.assertEqual(controller.menu_state()["status"], "Пересказ скопирован")
+        self.assertFalse(controller.summary_in_progress)
+        self.assertFalse(controller.menu_state()["has_unformatted"])
+        self.assertEqual(done, ["Итог."])
+
+    def test_summary_failure_sets_failed_status(self):
+        controller = tray.TrayController(
+            has_formatter=True, on_summary_request=lambda text: True
+        )
+        controller.append("раз")
+        controller.request_summary()
+        controller.summary_failed()
+        self.assertEqual(controller.menu_state()["status"], "Пересказ не удался")
+        self.assertFalse(controller.summary_in_progress)
+        self.assertEqual(controller.buffer.size(), 1)
+
+    def test_summary_dispatch_rejection_rolls_back(self):
+        controller = tray.TrayController(
+            has_formatter=True, on_summary_request=lambda text: False
+        )
+        controller.append("раз")
+        self.assertIsNone(controller.request_summary())
+        self.assertFalse(controller.summary_in_progress)
+        self.assertEqual(controller.menu_state()["status"], "Пересказ не удался")
+        self.assertEqual(controller.buffer.all_text(), "раз")
+
+    def test_summary_dispatch_exception_rolls_back(self):
+        def boom(text):
+            raise RuntimeError("loop closed")
+
+        controller = tray.TrayController(has_formatter=True, on_summary_request=boom)
+        controller.append("раз")
+        self.assertIsNone(controller.request_summary())
+        self.assertFalse(controller.summary_in_progress)
+        self.assertEqual(controller.menu_state()["status"], "Пересказ не удался")
+
+    def test_buffer_change_clears_the_status(self):
+        controller = tray.TrayController(
+            has_formatter=True, on_summary_request=lambda text: True
+        )
+        controller.append("раз")
+        controller.request_summary()
+        controller.set_summary_result("Итог.")
+        self.assertEqual(controller.menu_state()["status"], "Пересказ скопирован")
+        controller.append("два")
+        self.assertIsNone(controller.menu_state()["status"])
+
+    def test_summary_without_formatter_is_disabled(self):
+        controller = tray.TrayController()
+        controller.append("раз")
+        self.assertFalse(controller.menu_state()["can_copy_summary"])
+        self.assertIsNone(controller.request_summary())
+
 
 class TestTrayIndicator(unittest.TestCase):
     def make_indicator(self, controller, items):
