@@ -264,6 +264,7 @@ class TrayIndicator:
         self._indicator = None
         self._items = {}
         controller._on_change = self.request_refresh
+        controller.on_summary_done = self._on_summary_done
 
     def build(self) -> None:
         import gi
@@ -319,6 +320,10 @@ class TrayIndicator:
             format_now.connect("activate", self._on_format_now)
             llm_items.append(format_now)
             self._items["format_now"] = format_now
+            copy_summary = Gtk.MenuItem(label="Скопировать пересказ (LLM)")
+            copy_summary.connect("activate", self._on_copy_summary)
+            llm_items.append(copy_summary)
+            self._items["copy_summary"] = copy_summary
         for item in llm_items:
             menu.append(item)
         if llm_items:
@@ -345,12 +350,17 @@ class TrayIndicator:
     def _refresh(self) -> bool:
         state = self._controller.menu_state()
         if "header" in self._items:
-            self._items["header"].set_label(f"🎤 Буфер: {state['count']} фраз")
+            label = f"🎤 Буфер: {state['count']} фраз"
+            if state["status"]:
+                label += f" — {state['status']}"
+            self._items["header"].set_label(label)
         for name in ("copy_all", "copy_last", "clear"):
             if name in self._items:
                 self._items[name].set_sensitive(state["has_entries"])
         if "format_now" in self._items:
             self._items["format_now"].set_sensitive(state["can_format_now"])
+        if "copy_summary" in self._items:
+            self._items["copy_summary"].set_sensitive(state["can_copy_summary"])
         self._sync_check("llm_immediate", state["llm_immediate"])
         self._sync_check("type_mode", state["type_mode"])
         return False
@@ -379,6 +389,15 @@ class TrayIndicator:
 
     def _on_format_now(self, item):
         self._controller.format_now()
+
+    def _on_copy_summary(self, item):
+        self._controller.request_summary()
+
+    def _on_summary_done(self, text):
+        if self._glib is None:
+            self._set_clipboard(text)
+            return
+        self._glib.idle_add(self._set_clipboard, text)
 
     def _on_clear(self, item):
         self._controller.clear()

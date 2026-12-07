@@ -713,6 +713,53 @@ class TestTrayIndicator(unittest.TestCase):
         indicator._on_format_now(None)
         self.assertEqual(dispatched, [["раз"]])
 
+    def test_summary_done_puts_text_into_clipboard(self):
+        controller = tray.TrayController(
+            has_formatter=True, on_summary_request=lambda text: True
+        )
+        controller.append("раз")
+        indicator = self.make_indicator(controller, {})
+        copied = []
+        with patch.object(indicator, "_set_clipboard", side_effect=copied.append):
+            controller.request_summary()
+            controller.set_summary_result("Итог.")
+        self.assertEqual(copied, ["Итог."])
+
+    def test_summary_click_dispatches(self):
+        dispatched = []
+        controller = tray.TrayController(
+            has_formatter=True,
+            on_summary_request=lambda text: dispatched.append(text) or True,
+        )
+        controller.append("раз")
+        indicator = self.make_indicator(controller, {"copy_summary": FakeItem()})
+        indicator._on_copy_summary(None)
+        self.assertEqual(dispatched, ["раз"])
+
+    def test_refresh_updates_summary_sensitivity_and_header_status(self):
+        controller = tray.TrayController(
+            has_formatter=True, on_summary_request=lambda text: True
+        )
+        controller.append("раз")
+        items = {
+            name: FakeItem()
+            for name in ("header", "copy_all", "copy_last", "clear", "copy_summary")
+        }
+        indicator = self.make_indicator(controller, items)
+        indicator._refresh()
+        self.assertEqual(items["copy_summary"].calls[-1], ("sensitive", True))
+        controller.request_summary()
+        indicator._refresh()
+        self.assertEqual(items["copy_summary"].calls[-1], ("sensitive", False))
+        self.assertEqual(
+            items["header"].calls[-1], ("label", "🎤 Буфер: 1 фраз — Пересказываю…")
+        )
+        controller.set_summary_result("Итог.")
+        indicator._refresh()
+        self.assertEqual(
+            items["header"].calls[-1], ("label", "🎤 Буфер: 2 фраз — Пересказ скопирован")
+        )
+
 
 class TestTypistBuffer(unittest.IsolatedAsyncioTestCase):
     def test_buffer_immediate_formats_into_tray(self):
