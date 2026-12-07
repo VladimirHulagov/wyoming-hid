@@ -142,6 +142,35 @@ def request_format(raws, typing, loop_holder) -> bool:
     return True
 
 
+def request_summary(text, typing, loop_holder) -> bool:
+    loop = loop_holder.get("loop")
+    if loop is None or not text.strip():
+        if text.strip():
+            log.warning("Summary request dropped: the loop is not running")
+        return False
+
+    def summarize():
+        formatter = typing.formatter
+        tray = typing.tray
+        if formatter is None or tray is None:
+            return
+        task = loop.create_task(formatter.summarize(text))
+
+        def done(task):
+            try:
+                summary = task.result()
+            except Exception:
+                log.exception("llm: summary failed")
+                tray.summary_failed()
+                return
+            tray.set_summary_result(summary)
+
+        task.add_done_callback(done)
+
+    loop.call_soon_threadsafe(summarize)
+    return True
+
+
 class Typist:
     LISTENING_MARK = "🎤 ..."
 
@@ -583,6 +612,7 @@ def main():
                         typing, "llm_timing", "immediate" if immediate else "manual"
                     ),
                     on_format_request=lambda raws: request_format(raws, typing, loop_holder),
+                    on_summary_request=lambda text: request_summary(text, typing, loop_holder),
                 )
                 indicator = TrayIndicator(controller)
                 controller._on_change = indicator.request_refresh
@@ -595,6 +625,7 @@ def main():
                     typing.tray = None
                     typing.output_mode = "type"
                     controller._on_change = None
+                    controller.on_summary_done = None
 
                 def build_guarded():
                     try:

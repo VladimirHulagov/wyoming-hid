@@ -16,6 +16,7 @@ import hotkey
 import tray
 
 import websockets
+from llm_formatter import LLMError
 from streaming import State
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -66,6 +67,19 @@ class FakeFormatter:
 
     async def close(self):
         self.events.append(("close",))
+
+
+class FakeSummaryFormatter:
+    def __init__(self, result="Итог.", error=None):
+        self.result = result
+        self.error = error
+        self.calls = []
+
+    async def summarize(self, text):
+        self.calls.append(text)
+        if self.error is not None:
+            raise self.error
+        return self.result
 
 
 class FakeOverlay:
@@ -933,6 +947,51 @@ class TestRequestFormat(unittest.IsolatedAsyncioTestCase):
         await asyncio.sleep(0.05)
 
 
+class TestRequestSummary(unittest.IsolatedAsyncioTestCase):
+    async def test_request_summary_stores_result_in_tray_and_callback(self):
+        module = load_entry_module()
+        typing = module.Typist("xdotool", None)
+        typing.formatter = FakeSummaryFormatter(result="Итог.")
+        holder = {"loop": asyncio.get_running_loop()}
+        controller = tray.TrayController(
+            has_formatter=True,
+            on_summary_request=lambda text: module.request_summary(text, typing, holder),
+        )
+        typing.tray = controller
+        controller.append("раз")
+        done = []
+        controller.on_summary_done = done.append
+        self.assertEqual(controller.request_summary(), "раз")
+        await asyncio.sleep(0.05)
+        self.assertEqual(typing.formatter.calls, ["раз"])
+        self.assertEqual(controller.buffer.all_text(), "раз\nИтог.")
+        self.assertEqual(controller.menu_state()["status"], "Пересказ скопирован")
+        self.assertEqual(done, ["Итог."])
+
+    async def test_request_summary_failure_marks_the_tray(self):
+        module = load_entry_module()
+        typing = module.Typist("xdotool", None)
+        typing.formatter = FakeSummaryFormatter(error=LLMError("boom"))
+        holder = {"loop": asyncio.get_running_loop()}
+        controller = tray.TrayController(
+            has_formatter=True,
+            on_summary_request=lambda text: module.request_summary(text, typing, holder),
+        )
+        typing.tray = controller
+        controller.append("раз")
+        self.assertEqual(controller.request_summary(), "раз")
+        await asyncio.sleep(0.05)
+        self.assertEqual(controller.buffer.size(), 1)
+        self.assertEqual(controller.menu_state()["status"], "Пересказ не удался")
+        self.assertFalse(controller.summary_in_progress)
+
+    def test_request_summary_without_loop_is_rejected(self):
+        module = load_entry_module()
+        typing = module.Typist("xdotool", None)
+        typing.formatter = FakeSummaryFormatter()
+        self.assertFalse(module.request_summary("раз", typing, {}))
+
+
 class TestKeyDispatcher(unittest.IsolatedAsyncioTestCase):
     async def wait_until(self, condition):
         for _ in range(300):
@@ -1640,6 +1699,31 @@ class TestMain(unittest.TestCase):
         self.assertFalse(typing.tray.menu_state()["type_mode"])
         self.assertTrue(callable(started["on_ready"]))
 
+    def test_tray_wiring_passes_summary_request(self):
+        module = load_entry_module()
+        import tray as tray_module
+        import overlay as overlay_module
+        FakeGTKOverlay.started = {}
+        fake_indicator = SimpleNamespace(request_refresh=lambda: None, build=lambda: None)
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(patch.object(overlay_module, "GTKOverlay", FakeGTKOverlay))
+            stack.enter_context(
+                patch.object(tray_module, "tray_available", lambda: True)
+            )
+            stack.enter_context(
+                patch.object(
+                    tray_module, "TrayIndicator", lambda controller: fake_indicator
+                )
+            )
+            module, seen, logs = self.run_main(
+                "url: ws://x/stt\nllm:\n  base_url: http://127.0.0.1:1/v1\n  api_key: test-key\n"
+            )
+        controller = seen["args"][2].tray
+        self.assertIsNotNone(controller)
+        controller.append("раз")
+        self.assertIsNone(controller.request_summary())
+        self.assertEqual(controller.menu_state()["status"], "Пересказ не удался")
+
     def test_tray_build_failure_forces_type_mode(self):
         module = load_entry_module()
         import tray as tray_module
@@ -1670,6 +1754,40 @@ class TestMain(unittest.TestCase):
         typing = seen["args"][2]
         self.assertIsNone(typing.tray)
         self.assertEqual(typing.output_mode, "type")
+
+    def test_tray_build_failure_unhooks_summary_done(self):
+        module = load_entry_module()
+        import tray as tray_module
+        import overlay as overlay_module
+
+        built = []
+
+        class BrokenIndicator:
+            def __init__(self, controller):
+                built.append(controller)
+                controller.on_summary_done = lambda text: None
+
+            def request_refresh(self):
+                pass
+
+            def abort(self):
+                pass
+
+            def build(self):
+                raise RuntimeError("no indicator")
+
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(patch.object(overlay_module, "GTKOverlay", FakeGTKOverlay))
+            stack.enter_context(
+                patch.object(tray_module, "tray_available", lambda: True)
+            )
+            stack.enter_context(
+                patch.object(tray_module, "TrayIndicator", BrokenIndicator)
+            )
+            module, seen, logs = self.run_main("url: ws://x/stt\n")
+        controller = built[0]
+        self.assertIsNone(controller.on_summary_done)
+        self.assertIsNone(controller._on_change)
 
     def test_request_format_without_loop_is_rejected(self):
         module = load_entry_module()
