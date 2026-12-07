@@ -722,3 +722,14 @@ git commit -m "docs: tray llm summary action"
 - Spec coverage: summary prompt/backend → Task 1; controller gate/status/rollback → Task 2; menu item, header suffix, GTK clipboard marshal → Task 3; loop marshal + main wiring + failure path → Task 4; docs → Task 5. Hidden-without-LLM follows from the existing `llm_items` conditional (item built inside it).
 - Type consistency: `request_summary(text, typing, loop_holder) -> bool`; `TrayController.on_summary_request` ctor param vs `on_summary_done` attribute installed by `TrayIndicator` — matches the spec's distinction (dispatch wired by main, done-callback installed by the indicator).
 - Test-count ledger: Task 1 +6 → 225+16; Task 2 +7 → 232+16; Task 3 +3 → 235+16; Task 4 +4 → 239+16; Task 5 +0 → 239+16.
+
+## Actual Counts (post-implementation sync)
+
+Review fixes and plan-drift corrections shifted the ledger from the original
+estimate: Task 1 +8 (227+16), Task 2 +10 (237+16), Task 3 +4 (241+16), Task 4
++5 (246+16). Final: 246 passed + 16 subtests. Notable plan corrections: the
+Task 2 has_unformatted assertion was reversed (summaries must not change
+format-now availability); stale/empty summary results are dropped; Task 4's
+async tests go through the real production path because the generation guard
+drops direct calls; the wiring test needed a hermetic llm config to make
+has_formatter real.
