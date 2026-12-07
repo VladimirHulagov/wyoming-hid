@@ -720,8 +720,18 @@ class RecordingSummaryClient:
         self.calls.append(text)
         return "Пересказ"
 
-    async def close(self):
-        pass
+
+class SlowSummaryClient:
+    def __init__(self, delay):
+        self.delay = delay
+        self.started = False
+
+    def start(self):
+        self.started = True
+
+    async def summarize(self, text):
+        await asyncio.sleep(self.delay)
+        return "Пересказ"
 
 
 class TestFormatterSummarize(unittest.IsolatedAsyncioTestCase):
@@ -731,6 +741,22 @@ class TestFormatterSummarize(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await formatter.summarize("раз\nдва"), "Пересказ")
         self.assertTrue(client.started)
         self.assertEqual(client.calls, ["раз\nдва"])
+
+    async def test_summarize_after_close_raises(self):
+        client = RecordingSummaryClient()
+        formatter = OrderedFormatter(client, lambda text: None)
+        formatter._closed = True
+        with self.assertRaises(LLMError) as ctx:
+            await formatter.summarize("раз")
+        self.assertEqual(str(ctx.exception), "formatter is closed")
+        self.assertFalse(client.started)
+
+    async def test_summarize_timeout_escalates_to_the_caller(self):
+        client = SlowSummaryClient(0.2)
+        formatter = OrderedFormatter(client, lambda text: None, timeout=0.05)
+        with self.assertRaises(asyncio.TimeoutError):
+            await formatter.summarize("раз")
+        self.assertTrue(client.started)
 
 
 class TestBuildFormatter(unittest.TestCase):

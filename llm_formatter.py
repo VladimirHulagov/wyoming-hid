@@ -338,6 +338,8 @@ class OrderedFormatter:
         return seq
 
     async def summarize(self, text: str) -> str:
+        if self._closed:
+            raise LLMError("formatter is closed")
         self.client.start()
         return await asyncio.wait_for(self.client.summarize(text), self.timeout)
 
