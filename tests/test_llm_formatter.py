@@ -17,8 +17,10 @@ from llm_formatter import (
     LLMError,
     OrderedFormatter,
     SYSTEM_PROMPT,
+    SUMMARY_SYSTEM_PROMPT,
     build_formatter,
     build_messages,
+    build_summary_messages,
     ends_sentence,
     looks_faithful,
     normalize,
@@ -216,6 +218,18 @@ class TestBuildMessages(unittest.TestCase):
         )
 
 
+class TestBuildSummaryMessages(unittest.TestCase):
+    def test_summary_messages_shape(self):
+        messages = build_summary_messages("  раз\nдва  ")
+        self.assertEqual(
+            messages,
+            [
+                {"role": "system", "content": SUMMARY_SYSTEM_PROMPT},
+                {"role": "user", "content": "раз\nдва"},
+            ],
+        )
+
+
 class TestResolveApiKey(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -401,6 +415,36 @@ class TestLLMClient(unittest.IsolatedAsyncioTestCase):
         await self.client.close()
         with self.assertRaises(LLMError) as ctx:
             await self.client.format("привет", [])
+        self.assertEqual(str(ctx.exception), "client is not started")
+
+    async def test_summarize_success(self):
+        self.assertEqual(await self.client.summarize("раз\nдва"), "Привет.")
+        body, _ = self.calls[0]
+        self.assertEqual(body["max_tokens"], 1024)
+        self.assertEqual(body["temperature"], 0.2)
+        self.assertEqual(body["stream"], False)
+        self.assertEqual(body["thinking"], {"type": "disabled"})
+        self.assertEqual(
+            body["messages"][0], {"role": "system", "content": SUMMARY_SYSTEM_PROMPT}
+        )
+        self.assertEqual(body["messages"][1], {"role": "user", "content": "раз\nдва"})
+
+    async def test_summarize_http_error(self):
+        self.state.update(status=500, body="boom")
+        with self.assertRaises(LLMError) as ctx:
+            await self.client.summarize("раз")
+        self.assertIn("HTTP 500", str(ctx.exception))
+
+    async def test_summarize_empty_content(self):
+        self.state["body"] = ok_body("   ")
+        with self.assertRaises(LLMError) as ctx:
+            await self.client.summarize("раз")
+        self.assertEqual(str(ctx.exception), "empty content")
+
+    async def test_summarize_not_started(self):
+        client = LLMClient(str(self.server.make_url("")), "secret", "m")
+        with self.assertRaises(LLMError) as ctx:
+            await client.summarize("раз")
         self.assertEqual(str(ctx.exception), "client is not started")
 
 
@@ -662,6 +706,31 @@ class TestOrderedFormatter(unittest.IsolatedAsyncioTestCase):
         gate.set()
         await self.wait_typed(2)
         self.assertEqual(self.typed, ["Первый.", " Второй."])
+
+
+class RecordingSummaryClient:
+    def __init__(self):
+        self.started = False
+        self.calls = []
+
+    def start(self):
+        self.started = True
+
+    async def summarize(self, text):
+        self.calls.append(text)
+        return "Пересказ"
+
+    async def close(self):
+        pass
+
+
+class TestFormatterSummarize(unittest.IsolatedAsyncioTestCase):
+    async def test_summarize_starts_client_and_returns_text(self):
+        client = RecordingSummaryClient()
+        formatter = OrderedFormatter(client, lambda text: None)
+        self.assertEqual(await formatter.summarize("раз\nдва"), "Пересказ")
+        self.assertTrue(client.started)
+        self.assertEqual(client.calls, ["раз\nдва"])
 
 
 class TestBuildFormatter(unittest.TestCase):

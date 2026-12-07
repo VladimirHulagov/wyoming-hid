@@ -161,6 +161,21 @@ def build_messages(raw: str, context: Sequence[str]) -> list[dict]:
     ]
 
 
+SUMMARY_SYSTEM_PROMPT = (
+    "Ты — редактор голосовых заметок. На входе — последовательность фраз, распознанных из речи, "
+    "по одной в строке. Составь краткий связный пересказ: сохрани все факты, имена, числа и порядок "
+    "событий, убери слова-паразиты, повторы и оговорки. Не придумывай ничего нового. Отвечай "
+    "по-русски. Выведи только текст пересказа, без вступлений, кавычек и разметки."
+)
+
+
+def build_summary_messages(text: str) -> list[dict]:
+    return [
+        {"role": "system", "content": SUMMARY_SYSTEM_PROMPT},
+        {"role": "user", "content": text.strip()},
+    ]
+
+
 class LLMConfigError(Exception):
     pass
 
@@ -215,14 +230,14 @@ class LLMClient:
             await self._session.close()
             self._session = None
 
-    async def format(self, raw: str, context: Sequence[str]) -> str:
+    async def _chat(self, messages: list[dict], max_tokens: int) -> str:
         if self._session is None:
             raise LLMError("client is not started")
         body = {
             "model": self.model,
-            "messages": build_messages(raw, context),
+            "messages": messages,
             "temperature": 0.2,
-            "max_tokens": 512,
+            "max_tokens": max_tokens,
             "stream": False,
             "thinking": {"type": "disabled"},
         }
@@ -244,6 +259,12 @@ class LLMClient:
         except ValueError as e:
             raise LLMError(f"malformed JSON in response: {e}") from e
         return _extract_content(data)
+
+    async def format(self, raw: str, context: Sequence[str]) -> str:
+        return await self._chat(build_messages(raw, context), 512)
+
+    async def summarize(self, text: str) -> str:
+        return await self._chat(build_summary_messages(text), 1024)
 
 
 def _extract_content(data: object) -> str:
@@ -315,6 +336,10 @@ class OrderedFormatter:
         if self._consumer is None:
             self._consumer = asyncio.create_task(self._run())
         return seq
+
+    async def summarize(self, text: str) -> str:
+        self.client.start()
+        return await asyncio.wait_for(self.client.summarize(text), self.timeout)
 
     def reset(self) -> None:
         self._context.clear()
