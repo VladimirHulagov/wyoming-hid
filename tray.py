@@ -12,6 +12,7 @@ class PhraseBuffer:
         self._lock = threading.Lock()
         self._entries = []
         self._pending = []
+        self._generation = 0
 
     def append(self, text: str, formatted: bool = False) -> None:
         if not text.strip():
@@ -49,6 +50,11 @@ class PhraseBuffer:
         with self._lock:
             self._entries = []
             self._pending = []
+            self._generation += 1
+
+    def generation(self) -> int:
+        with self._lock:
+            return self._generation
 
     def size(self) -> int:
         with self._lock:
@@ -91,6 +97,7 @@ class TrayController:
         self.on_summary_done = None
         self.summary_in_progress = False
         self.status = None
+        self._summary_generation = None
 
     def append(self, text: str, formatted: bool = False) -> None:
         self.status = None
@@ -156,10 +163,11 @@ class TrayController:
             and not self.buffer.has_pending()
         )
 
-    def request_summary(self):
+    def request_summary(self) -> str | None:
         if not self.can_copy_summary():
             self._changed()
             return None
+        self._summary_generation = self.buffer.generation()
         text = self.buffer.all_text()
         self.summary_in_progress = True
         self.status = "Пересказываю…"
@@ -178,6 +186,15 @@ class TrayController:
 
     def set_summary_result(self, text: str) -> None:
         text = text.strip()
+        if not text:
+            self.summary_failed()
+            return
+        if self._summary_generation != self.buffer.generation():
+            log.warning("Summary dropped: the buffer was cleared")
+            self.summary_in_progress = False
+            self.status = None
+            self._changed()
+            return
         self.summary_in_progress = False
         self.status = "Пересказ скопирован"
         self.buffer.append(text, formatted=True)
@@ -190,6 +207,11 @@ class TrayController:
                 log.exception("Summary done callback failed")
 
     def summary_failed(self) -> None:
+        if self._summary_generation != self.buffer.generation():
+            self.summary_in_progress = False
+            self.status = None
+            self._changed()
+            return
         self.summary_in_progress = False
         self.status = "Пересказ не удался"
         self._changed()

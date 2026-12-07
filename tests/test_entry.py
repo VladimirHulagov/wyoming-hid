@@ -597,6 +597,51 @@ class TestTrayController(unittest.TestCase):
         self.assertFalse(controller.menu_state()["can_copy_summary"])
         self.assertIsNone(controller.request_summary())
 
+    def test_summary_result_after_clear_is_dropped(self):
+        done = []
+        controller = tray.TrayController(
+            has_formatter=True, on_summary_request=lambda text: True
+        )
+        controller.append("раз")
+        controller.on_summary_done = done.append
+        controller.request_summary()
+        controller.clear()
+        controller.append("новая")
+        controller.set_summary_result("Итог.")
+        self.assertEqual(controller.buffer.all_text(), "новая")
+        self.assertEqual(done, [])
+        self.assertFalse(controller.summary_in_progress)
+        self.assertIsNone(controller.menu_state()["status"])
+
+    def test_empty_summary_result_is_a_failure(self):
+        controller = tray.TrayController(
+            has_formatter=True, on_summary_request=lambda text: True
+        )
+        controller.append("раз")
+        controller.request_summary()
+        controller.set_summary_result("   ")
+        self.assertEqual(controller.menu_state()["status"], "Пересказ не удался")
+        self.assertFalse(controller.summary_in_progress)
+        self.assertEqual(controller.buffer.size(), 1)
+
+    def test_status_is_cleared_by_every_mutator(self):
+        controller = tray.TrayController(
+            has_formatter=True, on_summary_request=lambda text: True
+        )
+        controller.append("раз")
+        controller.request_summary()
+        controller.replace_oldest_pending("x")
+        self.assertIsNone(controller.menu_state()["status"])
+        controller.request_summary()
+        controller.set_llm_immediate(False)
+        self.assertIsNone(controller.menu_state()["status"])
+        controller.request_summary()
+        controller.set_output_type(True)
+        self.assertIsNone(controller.menu_state()["status"])
+        controller.request_summary()
+        controller.clear()
+        self.assertIsNone(controller.menu_state()["status"])
+
 
 class TestTrayIndicator(unittest.TestCase):
     def make_indicator(self, controller, items):
