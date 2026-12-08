@@ -656,6 +656,54 @@ class TestTrayController(unittest.TestCase):
             controller.summary_failed()
         controller.append("два")
 
+    def test_clipboard_summary_gates_and_dispatches(self):
+        dispatched = []
+        controller = tray.TrayController(
+            has_formatter=True,
+            on_summary_request=lambda text: dispatched.append(text) or True,
+        )
+        self.assertTrue(controller.menu_state()["can_clipboard_summary"])
+        self.assertIs(controller.request_clipboard_summary("текст"), "текст")
+        self.assertEqual(dispatched, ["текст"])
+        state = controller.menu_state()
+        self.assertFalse(state["can_clipboard_summary"])
+        self.assertEqual(state["status"], "Пересказываю…")
+        self.assertFalse(controller.menu_state()["can_copy_summary"])
+        self.assertIsNone(controller.request_clipboard_summary("текст"))
+        self.assertEqual(dispatched, ["текст"])
+
+    def test_clipboard_summary_rolls_back_on_rejection(self):
+        controller = tray.TrayController(
+            has_formatter=True, on_summary_request=lambda text: False
+        )
+        self.assertIsNone(controller.request_clipboard_summary("текст"))
+        self.assertFalse(controller.summary_in_progress)
+        self.assertEqual(controller.menu_state()["status"], "Пересказ не удался")
+
+    def test_clipboard_empty_sets_its_status(self):
+        controller = tray.TrayController(has_formatter=True)
+        controller.append("раз")
+        controller.clipboard_empty()
+        self.assertEqual(controller.menu_state()["status"], "Буфер обмена пуст")
+        self.assertFalse(controller.summary_in_progress)
+        controller.append("два")
+        self.assertIsNone(controller.menu_state()["status"])
+
+    def test_clipboard_result_survives_buffer_changes(self):
+        done = []
+        controller = tray.TrayController(
+            has_formatter=True, on_summary_request=lambda text: True
+        )
+        controller.append("раз")
+        controller.on_summary_done = done.append
+        controller.request_clipboard_summary("текст")
+        controller.clear()
+        controller.append("новая")
+        controller.set_summary_result("Итог.")
+        self.assertEqual(controller.buffer.all_text(), "новая\nИтог.")
+        self.assertEqual(done, ["Итог."])
+        self.assertEqual(controller.menu_state()["status"], "Пересказ скопирован")
+
 
 class TestTrayIndicator(unittest.TestCase):
     def make_indicator(self, controller, items):

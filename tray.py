@@ -167,8 +167,16 @@ class TrayController:
         if not self.can_copy_summary():
             self._changed()
             return None
-        self._summary_generation = self.buffer.generation()
-        text = self.buffer.all_text()
+        return self._dispatch_summary(self.buffer.all_text(), self.buffer.generation())
+
+    def request_clipboard_summary(self, text: str) -> str | None:
+        if not self.can_clipboard_summary():
+            self._changed()
+            return None
+        return self._dispatch_summary(text, None)
+
+    def _dispatch_summary(self, text: str, generation: int | None) -> str | None:
+        self._summary_generation = generation
         self.summary_in_progress = True
         self.status = "Пересказываю…"
         accepted = True
@@ -184,12 +192,22 @@ class TrayController:
         self._changed()
         return text if accepted else None
 
+    def can_clipboard_summary(self) -> bool:
+        return self.has_formatter and not self.summary_in_progress
+
+    def clipboard_empty(self) -> None:
+        self.status = "Буфер обмена пуст"
+        self._changed()
+
     def set_summary_result(self, text: str) -> None:
         text = text.strip()
         if not text:
             self.summary_failed()
             return
-        if self._summary_generation != self.buffer.generation():
+        if (
+            self._summary_generation is not None
+            and self._summary_generation != self.buffer.generation()
+        ):
             log.warning("Summary dropped: the buffer was cleared")
             self.summary_in_progress = False
             self.status = None
@@ -207,7 +225,10 @@ class TrayController:
                 log.exception("Summary done callback failed")
 
     def summary_failed(self) -> None:
-        if self._summary_generation != self.buffer.generation():
+        if (
+            self._summary_generation is not None
+            and self._summary_generation != self.buffer.generation()
+        ):
             log.warning("Stale summary failure dropped: the buffer was cleared")
             self.summary_in_progress = False
             self.status = None
@@ -232,6 +253,7 @@ class TrayController:
             "has_unformatted": self.buffer.has_unformatted(),
             "can_format_now": self.can_format_now(),
             "can_copy_summary": self.can_copy_summary(),
+            "can_clipboard_summary": self.can_clipboard_summary(),
             "status": self.status,
             "type_mode": self.output_type_mode,
             "llm_immediate": self.llm_immediate,
