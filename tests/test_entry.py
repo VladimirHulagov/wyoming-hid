@@ -704,6 +704,12 @@ class TestTrayController(unittest.TestCase):
         self.assertEqual(done, ["Итог."])
         self.assertEqual(controller.menu_state()["status"], "Пересказ скопирован")
 
+    def test_stray_result_on_a_fresh_controller_is_accepted(self):
+        controller = tray.TrayController(has_formatter=True)
+        controller.set_summary_result("Итог.")
+        self.assertEqual(controller.buffer.all_text(), "Итог.")
+        self.assertFalse(controller.summary_in_progress)
+
 
 class TestTrayIndicator(unittest.TestCase):
     def make_indicator(self, controller, items):

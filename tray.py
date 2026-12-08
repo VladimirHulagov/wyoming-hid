@@ -167,7 +167,9 @@ class TrayController:
         if not self.can_copy_summary():
             self._changed()
             return None
-        return self._dispatch_summary(self.buffer.all_text(), self.buffer.generation())
+        generation = self.buffer.generation()
+        text = self.buffer.all_text()
+        return self._dispatch_summary(text, generation)
 
     def request_clipboard_summary(self, text: str) -> str | None:
         if not self.can_clipboard_summary():
@@ -192,6 +194,12 @@ class TrayController:
         self._changed()
         return text if accepted else None
 
+    def _summary_is_stale(self) -> bool:
+        return (
+            self._summary_generation is not None
+            and self._summary_generation != self.buffer.generation()
+        )
+
     def can_clipboard_summary(self) -> bool:
         return self.has_formatter and not self.summary_in_progress
 
@@ -204,10 +212,7 @@ class TrayController:
         if not text:
             self.summary_failed()
             return
-        if (
-            self._summary_generation is not None
-            and self._summary_generation != self.buffer.generation()
-        ):
+        if self._summary_is_stale():
             log.warning("Summary dropped: the buffer was cleared")
             self.summary_in_progress = False
             self.status = None
@@ -225,10 +230,7 @@ class TrayController:
                 log.exception("Summary done callback failed")
 
     def summary_failed(self) -> None:
-        if (
-            self._summary_generation is not None
-            and self._summary_generation != self.buffer.generation()
-        ):
+        if self._summary_is_stale():
             log.warning("Stale summary failure dropped: the buffer was cleared")
             self.summary_in_progress = False
             self.status = None
