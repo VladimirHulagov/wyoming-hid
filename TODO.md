@@ -41,6 +41,9 @@
   automatic fallback to typing.
 - Tray menu action «Скопировать пересказ (LLM)»: whole-buffer LLM summary to
   clipboard + buffer entry, with running/done/failed header status.
+- Tray menu action «Пересказать из буфера обмена (LLM)»: LLM retelling of the
+  system clipboard text → clipboard + buffer entry; empty-clipboard status;
+  buffer clears do not drop it.
 
 ## Remaining
 

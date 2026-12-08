@@ -27,9 +27,10 @@ Two activation modes: push-to-talk (hold `ptt_key`, default right Alt) and voice
   and `TrayIndicator` (Ayatana shell built in the overlay's GTK thread);
   «Форматировать сейчас» marshals to the asyncio loop via
   `request_format`/`loop_holder`; the summary state (`request_summary`,
-  `set_summary_result`, `summary_failed`) drops stale/empty results by
-  generation guard, `on_summary_done` marshals the clipboard to the GTK
-  thread.
+  `request_clipboard_summary`/`clipboard_empty`, `set_summary_result`,
+  `summary_failed`) drops stale/empty results by generation guard (the
+  clipboard flow passes `None` and disarms it, so buffer clears do not drop
+  its result), `on_summary_done` marshals the clipboard to the GTK thread.
 - `llm_formatter.py` — optional LLM formatting (`OrderedFormatter`, worker
   threads) with `looks_faithful` validation; rejects → raw typing (nothing
   lost). `SUMMARY_SYSTEM_PROMPT`/`LLMClient.summarize` produce whole-buffer
