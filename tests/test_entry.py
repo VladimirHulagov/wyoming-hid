@@ -844,6 +844,50 @@ class TestTrayIndicator(unittest.TestCase):
             clipboard.assert_not_called()
             self.assertEqual(queued[-1], (clipboard, ("Итог.",)))
 
+    def test_clipboard_summary_click_reads_and_dispatches(self):
+        dispatched = []
+        controller = tray.TrayController(
+            has_formatter=True,
+            on_summary_request=lambda text: dispatched.append(text) or True,
+        )
+        controller.append("раз")
+        indicator = self.make_indicator(controller, {"clipboard_summary": FakeItem()})
+        with patch.object(
+            indicator, "_read_clipboard", side_effect=lambda cb: cb(None, "текст", None)
+        ):
+            indicator._on_clipboard_summary(None)
+        self.assertEqual(dispatched, ["текст"])
+
+    def test_clipboard_summary_empty_text_sets_status(self):
+        controller = tray.TrayController(has_formatter=True)
+        indicator = self.make_indicator(controller, {})
+        for text in (None, "", "   "):
+            with patch.object(
+                indicator,
+                "_read_clipboard",
+                side_effect=lambda cb, t=text: cb(None, t, None),
+            ):
+                indicator._on_clipboard_summary(None)
+        state = controller.menu_state()
+        self.assertEqual(state["status"], "Буфер обмена пуст")
+        self.assertFalse(controller.summary_in_progress)
+
+    def test_refresh_updates_clipboard_summary_sensitivity(self):
+        controller = tray.TrayController(
+            has_formatter=True, on_summary_request=lambda text: True
+        )
+        controller.append("раз")
+        items = {
+            name: FakeItem()
+            for name in ("header", "copy_summary", "clipboard_summary")
+        }
+        indicator = self.make_indicator(controller, items)
+        indicator._refresh()
+        self.assertEqual(items["clipboard_summary"].calls[-1], ("sensitive", True))
+        controller.request_summary()
+        indicator._refresh()
+        self.assertEqual(items["clipboard_summary"].calls[-1], ("sensitive", False))
+
 
 class TestTypistBuffer(unittest.IsolatedAsyncioTestCase):
     def test_buffer_immediate_formats_into_tray(self):

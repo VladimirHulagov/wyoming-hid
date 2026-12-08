@@ -348,6 +348,10 @@ class TrayIndicator:
             copy_summary.connect("activate", self._on_copy_summary)
             llm_items.append(copy_summary)
             self._items["copy_summary"] = copy_summary
+            clipboard_summary = Gtk.MenuItem(label="Пересказать из буфера обмена (LLM)")
+            clipboard_summary.connect("activate", self._on_clipboard_summary)
+            llm_items.append(clipboard_summary)
+            self._items["clipboard_summary"] = clipboard_summary
         for item in llm_items:
             menu.append(item)
         if llm_items:
@@ -385,6 +389,10 @@ class TrayIndicator:
             self._items["format_now"].set_sensitive(state["can_format_now"])
         if "copy_summary" in self._items:
             self._items["copy_summary"].set_sensitive(state["can_copy_summary"])
+        if "clipboard_summary" in self._items:
+            self._items["clipboard_summary"].set_sensitive(
+                state["can_clipboard_summary"]
+            )
         self._sync_check("llm_immediate", state["llm_immediate"])
         self._sync_check("type_mode", state["type_mode"])
         return False
@@ -416,6 +424,19 @@ class TrayIndicator:
 
     def _on_copy_summary(self, item):
         self._controller.request_summary()
+
+    def _on_clipboard_summary(self, item):
+        self._read_clipboard(self._on_clipboard_text)
+
+    def _read_clipboard(self, callback):
+        clipboard = self._gtk.Clipboard.get(self._gdk.SELECTION_CLIPBOARD)
+        clipboard.request_text(callback)
+
+    def _on_clipboard_text(self, clipboard, text, data):
+        if not text or not text.strip():
+            self._controller.clipboard_empty()
+            return
+        self._controller.request_clipboard_summary(text)
 
     def _on_summary_done(self, text):
         if self._glib is None:
