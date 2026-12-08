@@ -354,3 +354,14 @@ git add README.md TODO.md AGENTS.md && git commit -m "docs: clipboard summary ac
 - Type consistency: `request_clipboard_summary(text) -> str | None` mirrors `request_summary`; `_dispatch_summary(text, generation)` private helper; `clipboard_empty() -> None`; `menu_state["can_clipboard_summary"]`.
 - Test-count ledger: Task 1 +4 → 250+16; Task 2 +3 → 253+16; Task 3 +0 → 253+16.
 - Known trap avoided: the generation guard must skip when disarmed (`_summary_generation is None`), otherwise the clipboard flow's results would be dropped as stale.
+
+## Actual Counts (post-implementation sync)
+
+Task 1 landed +5 tests (4 planned + 1 characterization for the disarmed
+generation semantics) → 251+16; review fixes then restored the buffer-flow
+snapshot order and centralized the stale check (7272c81). Task 2 landed +3 →
+254; its polish converted the empty-text loop into subTests, moving subtests
+16 → 19 with the test count unchanged (3cb1f8c). Final: 254 passed + 19
+subtests. Plan corrections: the gates test's first lines were a copy-paste
+artifact contradicting the spec's no-buffer-requirement (implementer followed
+the spec); the plan's test ledger is otherwise as written.
