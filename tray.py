@@ -434,7 +434,7 @@ class TrayIndicator:
     def _read_clipboard(self, callback):
         self._get_clipboard().request_text(callback)
 
-    def _on_clipboard_text(self, clipboard, text, data):
+    def _on_clipboard_text(self, clipboard, text, data=None):
         if not text or not text.strip():
             self._controller.clipboard_empty()
             return

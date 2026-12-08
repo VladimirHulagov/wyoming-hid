@@ -852,7 +852,7 @@ class TestTrayIndicator(unittest.TestCase):
         )
         indicator = self.make_indicator(controller, {"clipboard_summary": FakeItem()})
         with patch.object(
-            indicator, "_read_clipboard", side_effect=lambda cb: cb(None, "текст", None)
+            indicator, "_read_clipboard", side_effect=lambda cb: cb(None, "текст")
         ):
             indicator._on_clipboard_summary(None)
         self.assertEqual(dispatched, ["текст"])
@@ -865,7 +865,7 @@ class TestTrayIndicator(unittest.TestCase):
                 with patch.object(
                     indicator,
                     "_read_clipboard",
-                    side_effect=lambda cb, t=text: cb(None, t, None),
+                    side_effect=lambda cb, t=text: cb(None, t),
                 ):
                     indicator._on_clipboard_summary(None)
                 self.assertEqual(controller.menu_state()["status"], "Буфер обмена пуст")
