@@ -414,8 +414,11 @@ class TrayIndicator:
         if text:
             self._set_clipboard(text)
 
+    def _get_clipboard(self):
+        return self._gtk.Clipboard.get(self._gdk.SELECTION_CLIPBOARD)
+
     def _set_clipboard(self, text: str) -> None:
-        clipboard = self._gtk.Clipboard.get(self._gdk.SELECTION_CLIPBOARD)
+        clipboard = self._get_clipboard()
         clipboard.set_text(text, -1)
         clipboard.store()
 
@@ -429,8 +432,7 @@ class TrayIndicator:
         self._read_clipboard(self._on_clipboard_text)
 
     def _read_clipboard(self, callback):
-        clipboard = self._gtk.Clipboard.get(self._gdk.SELECTION_CLIPBOARD)
-        clipboard.request_text(callback)
+        self._get_clipboard().request_text(callback)
 
     def _on_clipboard_text(self, clipboard, text, data):
         if not text or not text.strip():

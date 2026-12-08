@@ -850,7 +850,6 @@ class TestTrayIndicator(unittest.TestCase):
             has_formatter=True,
             on_summary_request=lambda text: dispatched.append(text) or True,
         )
-        controller.append("раз")
         indicator = self.make_indicator(controller, {"clipboard_summary": FakeItem()})
         with patch.object(
             indicator, "_read_clipboard", side_effect=lambda cb: cb(None, "текст", None)
@@ -862,15 +861,15 @@ class TestTrayIndicator(unittest.TestCase):
         controller = tray.TrayController(has_formatter=True)
         indicator = self.make_indicator(controller, {})
         for text in (None, "", "   "):
-            with patch.object(
-                indicator,
-                "_read_clipboard",
-                side_effect=lambda cb, t=text: cb(None, t, None),
-            ):
-                indicator._on_clipboard_summary(None)
-        state = controller.menu_state()
-        self.assertEqual(state["status"], "Буфер обмена пуст")
-        self.assertFalse(controller.summary_in_progress)
+            with self.subTest(text=text):
+                with patch.object(
+                    indicator,
+                    "_read_clipboard",
+                    side_effect=lambda cb, t=text: cb(None, t, None),
+                ):
+                    indicator._on_clipboard_summary(None)
+                self.assertEqual(controller.menu_state()["status"], "Буфер обмена пуст")
+                self.assertFalse(controller.summary_in_progress)
 
     def test_refresh_updates_clipboard_summary_sensitivity(self):
         controller = tray.TrayController(
